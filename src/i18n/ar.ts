@@ -1324,4 +1324,17 @@ export const ar: Record<string, string> = {
   "No assigned requests waiting to be accepted.": "مفيش طلبات موزّعة مستنية قبول.",
   "Requested by": "طلب من",
   "Assigned to": "موزّع على",
+  // Manager clients page: filters + auto distribution to the team
+  "Waiting with me to distribute": "عملاء عندي للتوزيع",
+  "Distributed to my team": "موزّعة لفريقي",
+  "{n} clients distributed: {list}": "تم توزيع {n} عميل: {list}",
+  "No clients were distributed (none match, or everyone reached the limit).": "ما اتوزّعش أي عميل (مفيش عملاء مطابقين، أو كل الموظفين وصلوا للحد الأقصى).",
+  "{n} of the selected clients were not distributed (limit reached, or not in your pool).": "{n} من العملاء المحددين ما اتوزّعوش (الحد الأقصى اتملى، أو مش ضمن عملائك).",
+  "Choose one team member, or several to spread the clients evenly between them.": "اختار موظف واحد، أو أكتر عشان العملاء يتوزّعوا عليهم بالتساوي.",
+  "No active telesales in your team.": "مفيش تيلي سيلز نشط في فريقك.",
+  "Max open clients per agent (optional)": "حد أقصى للعملاء المفتوحين لكل موظف (اختياري)",
+  "Clients ({n})": "العملاء ({n})",
+  "Spreads the clients waiting with you evenly over the team members you choose.": "بيوزّع العملاء اللي عندك بالتساوي على الموظفين اللي تختارهم من فريقك.",
+  "{n} available to distribute": "{n} متاح للتوزيع",
+  "Distribute automatically ({n})": "وزّع تلقائيًا ({n})",
 };

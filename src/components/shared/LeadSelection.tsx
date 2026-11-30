@@ -35,16 +35,18 @@ export async function fetchAllPages(
 }
 
 /** "Number of clients" + "Select first N" (after the current filters) + "N clients selected · Clear selection". */
-export function SelectFirstN({ selectedCount, max, onSelect, onClear }: {
+export function SelectFirstN({ selectedCount, max, onSelect, onClear, defaultValue = '' }: {
   selectedCount: number;
   /** results of the current filters; null = unknown */
   max: number | null;
   /** select the first n ids of the current filters */
   onSelect: (n: number) => Promise<void>;
   onClear: () => void;
+  /** starting number in the field, e.g. '100' */
+  defaultValue?: string;
 }) {
   const { t } = useI18n();
-  const [value, setValue] = useState('');
+  const [value, setValue] = useState(defaultValue);
   const [busy, setBusy] = useState(false);
   const n = Math.floor(Number(value));
   const valid = Number.isFinite(n) && n > 0;

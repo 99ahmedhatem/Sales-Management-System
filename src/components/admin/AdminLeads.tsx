@@ -27,30 +27,13 @@ import { useLeadCard } from '../shared/AppOverlays';
 import WebsiteChecks, { WEBSITE_REASON_FILTER_OPTIONS, WEBSITE_STATUS_FILTER_OPTIONS, websiteCategoryLabel } from '../shared/WebsiteChecks';
 import WhatsAppButton from '../shared/WhatsAppButton';
 import { usePermissions } from '../../hooks/usePermissions';
+import { PHONE_FILTER_OPTIONS, STATUS_FILTER_OPTIONS as STATUS_OPTIONS } from '../shared/leadFilterOptions';
 import { BulkLeadTypesModal, LeadTypeBadges, LeadTypeChecklist, LeadTypeFilter, LeadTypesManagerModal, applyLeadTypeFilter, useLeadTypeLabel, useLeadTypes } from '../shared/LeadTypes';
 
 const HISTORY_FILTER_OPTIONS = [
   { value: '', label: 'All clients' },
   { value: 'previous', label: 'Previously distributed' },
   { value: 'fresh', label: 'Brand new' },
-];
-
-const STATUS_OPTIONS = [
-  { value: '', label: 'All Statuses' },
-  { value: 'New', label: 'New' },
-  { value: 'Assigned', label: 'Assigned' },
-  { value: 'Contacted', label: 'Contacted' },
-  { value: 'Interested', label: 'Interested' },
-  { value: 'Not Interested', label: 'Not Interested' },
-  { value: 'Call Back Later', label: 'Call Back Later' },
-  { value: 'Converted', label: 'Converted' },
-  { value: 'No Answer', label: 'No Answer' },
-];
-
-const PHONE_FILTER_OPTIONS = [
-  { value: '', label: 'All Phones' },
-  { value: 'has', label: 'Has phone' },
-  { value: 'missing', label: 'No phone' },
 ];
 
 // Same list as the filter, but the first option is "no region" for the Add Lead form

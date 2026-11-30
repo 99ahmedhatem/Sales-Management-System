@@ -1,0 +1,19 @@
+// Lead list filter options shared by the admin leads page and the manager page.
+
+export const STATUS_FILTER_OPTIONS = [
+  { value: '', label: 'All Statuses' },
+  { value: 'New', label: 'New' },
+  { value: 'Assigned', label: 'Assigned' },
+  { value: 'Contacted', label: 'Contacted' },
+  { value: 'Interested', label: 'Interested' },
+  { value: 'Not Interested', label: 'Not Interested' },
+  { value: 'Call Back Later', label: 'Call Back Later' },
+  { value: 'Converted', label: 'Converted' },
+  { value: 'No Answer', label: 'No Answer' },
+];
+
+export const PHONE_FILTER_OPTIONS = [
+  { value: '', label: 'All Phones' },
+  { value: 'has', label: 'Has phone' },
+  { value: 'missing', label: 'No phone' },
+];

@@ -1,14 +1,19 @@
 import { TableSkeleton } from '../shared/motion';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { supabase } from '../../supabaseClient';
-import { generateCode, Lead, LeadStatus, User } from '../../data/mockData';
+import { generateCode, Lead, User } from '../../data/mockData';
 import { normalizeWebsite } from '../../lib/websiteKey';
 import { loadMeetingsPage, Meeting } from '../../data/meetings';
 import { dateLocale } from '../../i18n/locale';
 import { Avatar, Button, RoleBadge, Card, KpiCard, Modal, Pagination, SearchInput, Select, StatusBadge, Table, Td, Tr, WebsiteLink } from '../ui';
 import { EditablePhoneCell, WebsiteStatusToggle } from '../shared/LeadRowControls';
 import { SelectFirstN, fetchAllPages } from '../shared/LeadSelection';
-import DistributeLeadsModal from '../shared/DistributeLeadsModal';
+import { QUALITY_FILTER_OPTIONS, REGION_OPTIONS } from '../shared/DistributeLeadsModal';
+import { PHONE_FILTER_OPTIONS, STATUS_FILTER_OPTIONS } from '../shared/leadFilterOptions';
+import { LeadTypeFilter, applyLeadTypeFilter, useLeadTypes } from '../shared/LeadTypes';
+import { WEBSITE_REASON_FILTER_OPTIONS, WEBSITE_STATUS_FILTER_OPTIONS } from '../shared/WebsiteChecks';
+import ManagerAutoDistribute, { resultSummary } from './ManagerAutoDistribute';
+import { toast } from '../shared/toast';
 import { useRealtimeRefresh } from '../../hooks/useRealtimeRefresh';
 import { recordActivity } from '../../data/activityLog';
 import { createNotification } from '../../data/notifications';
@@ -18,14 +23,14 @@ import ClientContact from '../shared/ClientContact';
 import { AttendanceControl, formatMeetingDate, MeetingWhatsAppButton } from '../shared/MeetingActions';
 import { usePermissions } from '../../hooks/usePermissions';
 
-const ROLE_REGION_OPTIONS = [
-  { value: '', label: 'All Countries' },
-  { value: 'Saudi Arabia', label: 'Saudi Arabia' }, { value: 'Oman', label: 'Oman' },
-  { value: 'Iraq', label: 'Iraq' }, { value: 'UAE', label: 'UAE' }, { value: 'Egypt', label: 'Egypt' },
+/** Matches no row: used when "My team" is chosen and the team is empty. */
+const NO_ROW = '00000000-0000-0000-0000-000000000000';
+
+const ASSIGNMENT_OPTIONS = [
+  { value: 'manager', label: 'Waiting with me to distribute' },
+  { value: 'team', label: 'Distributed to my team' },
+  { value: 'all', label: 'All' },
 ];
-const ROLE_TYPE_OPTIONS = [{ value: '', label: 'All Types' }, { value: 'software', label: 'Software' }, { value: 'salla', label: 'Salla Store' }];
-const ROLE_QUALITY_OPTIONS = [{ value: '', label: 'All Quality' }, { value: 'normal', label: 'Normal' }, { value: 'medium', label: 'Medium' }, { value: 'high', label: 'Strong' }];
-const ROLE_PHONE_OPTIONS = [{ value: '', label: 'All Phones' }, { value: 'has', label: 'Has phone' }, { value: 'missing', label: 'No phone' }];
 
 interface Props {
   userId: string;
@@ -62,27 +67,36 @@ export default function ManagerDashboard({ userId }: Props) {
     setUpcomingMeetings(prev => prev.map(m => (m.id === id ? { ...m, ...patch } : m)));
 
   const telesalesTeam = myTeam.filter(u => u.role === 'telesales' || u.role === 'sales_telesales');
-  // Recipients: the manager himself + active telesales of his team
-  const assignableTelesales = [...(me && me.status === 'active' ? [me] : []), ...telesalesTeam.filter(u => u.status === 'active')];
-  const recipientAgents = assignableTelesales.map(u => ({ id: u.id, fullName: u.fullName, role: u.role }));
+  // Recipients: active telesales / sales + telesales of the manager's own team (the DB rejects anyone else)
+  const distributionTeam = telesalesTeam.filter(u => u.status === 'active').map(u => ({ id: u.id, fullName: u.fullName, role: u.role }));
+  const teamIds = myTeam.map(u => u.id);
+  const teamKey = teamIds.join(',');
   const salesTeam = myTeam.filter(u => u.role === 'sales' || u.role === 'sales_telesales');
 
-  // Assignment
+  // Distribute selected (to one or several team members)
   const [assignModal, setAssignModal] = useState(false);
   const [assignLeads, setAssignLeads] = useState<string[]>([]);
-  const [assignTo, setAssignTo] = useState('');
-  const [distributeModal, setDistributeModal] = useState(false);
+  const [assignTo, setAssignTo] = useState<string[]>([]);
+  const [assignMaxOpen, setAssignMaxOpen] = useState('');
   const [selectedPoolLeads, setSelectedPoolLeads] = useState<string[]>([]);
   const [editingCustomerNumberId, setEditingCustomerNumberId] = useState<string | null>(null);
   const [editingCustomerNumber, setEditingCustomerNumber] = useState('');
   const [editingPhone, setEditingPhone] = useState('');
+  // Filters: same as the admin leads page, inside the manager's scope (RLS: his clients + his team's)
   const [leadSearch, setLeadSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [leadStatus, setLeadStatus] = useState('');
   const [leadCountry, setLeadCountry] = useState('');
-  const [leadType, setLeadType] = useState('');
+  const [leadTypeFilter, setLeadTypeFilter] = useState<string[]>([]);
+  const [typeMatchAll, setTypeMatchAll] = useState(false);
+  const { types: leadTypes } = useLeadTypes();
   const [leadQuality, setLeadQuality] = useState('');
   const [leadPhone, setLeadPhone] = useState('');
+  const [websiteFilter, setWebsiteFilter] = useState('');
+  const [websiteReasonFilter, setWebsiteReasonFilter] = useState('');
   const [assignmentFilter, setAssignmentFilter] = useState('manager');
+  const [leadsLoading, setLeadsLoading] = useState(true);
+  const leadsRequest = useRef(0);
   const [detailLead, setDetailLead] = useState<Lead | null>(null);
   const [leadPage, setLeadPage] = useState(0);
   const [totalTeamLeads, setTotalTeamLeads] = useState(0);
@@ -101,12 +115,9 @@ export default function ManagerDashboard({ userId }: Props) {
     async function loadManagerData() {
       setLoading(true);
       setErrorMsg('');
-      const [usersRes, leadsRes] = await Promise.all([
-        supabase.from('users').select('*'),
-        supabase.from('leads').select('*', { count: 'exact' }).order('created_at', { ascending: false }).order('id', { ascending: false }).range(leadPage * pageSize, (leadPage + 1) * pageSize - 1),
-      ]);
-      if (usersRes.error || leadsRes.error) {
-        setErrorMsg(usersRes.error?.message || leadsRes.error?.message || 'Could not load manager data.');
+      const usersRes = await supabase.from('users').select('*');
+      if (usersRes.error) {
+        setErrorMsg(usersRes.error.message || 'Could not load manager data.');
       } else {
         const mappedUsers = (usersRes.data ?? []).map(row => ({
           id: row.id,
@@ -119,31 +130,6 @@ export default function ManagerDashboard({ userId }: Props) {
           managerId: row.manager_id ?? undefined,
         }));
         setUsers(mappedUsers);
-        setAllLeads((leadsRes.data ?? []).map(row => ({
-          id: row.id,
-          customerNumber: row.customer_number ?? undefined,
-          website: row.website ?? undefined,
-          websiteStatus: row.website_status ?? undefined,
-          websiteStatusSource: row.website_status_source ?? undefined,
-          phoneSource: row.phone_source ?? undefined,
-          quantity: row.quantity ?? 0,
-          clientCode: row.client_code,
-          name: row.name,
-          phone: row.phone,
-          company: row.company ?? undefined,
-          region: row.region ?? undefined,
-          source: row.source ?? undefined,
-          isSallaStore: row.is_salla_store ?? false,
-          dataQuality: row.data_quality ?? 'normal',
-          status: row.status,
-          assignedTo: row.assigned_to ?? undefined,
-          notes: row.notes ?? undefined,
-          callbackDate: row.callback_date ?? undefined,
-          freeTrialEndDate: row.free_trial_end_date ?? undefined,
-          createdAt: row.created_at,
-          updatedAt: row.updated_at,
-        })));
-        setTotalTeamLeads(leadsRes.count ?? 0);
         const teamIds = mappedUsers.filter(user => user.managerId === userId).map(user => user.id);
         const salesIds = mappedUsers.filter(user => user.managerId === userId && (user.role === 'sales' || user.role === 'sales_telesales')).map(user => user.id);
         const meetingCount = (salesId: string, outcome?: string) => {
@@ -184,7 +170,80 @@ export default function ManagerDashboard({ userId }: Props) {
       setLoading(false);
     }
     loadManagerData();
-  }, [leadPage, refreshVersion]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refreshVersion]);
+
+  /** Every list filter; `assignment` overrides the assignment filter ("Select first N" always uses 'manager'). */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const applyLeadFilters = (query: any, assignment = assignmentFilter) => {
+    let q = query;
+    const s = debouncedSearch.replace(/[%,()]/g, ' ').trim();
+    if (s) q = q.or(`name.ilike.%${s}%,phone.ilike.%${s}%,company.ilike.%${s}%`);
+    if (leadStatus) q = q.eq('status', leadStatus);
+    if (leadCountry) q = q.eq('region', leadCountry);
+    if (leadPhone === 'missing') q = q.is('phone', null);
+    if (leadPhone === 'has') q = q.not('phone', 'is', null);
+    q = applyLeadTypeFilter(q, leadTypeFilter, typeMatchAll);
+    if (leadQuality) q = q.eq('data_quality', leadQuality);
+    if (websiteFilter === 'working' || websiteFilter === 'not_working') q = q.eq('website_status', websiteFilter);
+    if (websiteFilter === 'unchecked') q = q.not('website', 'is', null).is('website_checked_at', null).is('website_status', null);
+    if (websiteReasonFilter) q = q.eq('website_check_category', websiteReasonFilter);
+    if (assignment === 'manager') q = q.eq('assigned_to', userId);
+    else if (assignment === 'team') q = teamIds.length ? q.in('assigned_to', teamIds) : q.eq('id', NO_ROW);
+    return q;
+  };
+
+  // Wait 300ms after typing before querying the database
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(leadSearch), 300);
+    return () => clearTimeout(timer);
+  }, [leadSearch]);
+
+  const filtersKey = [debouncedSearch, leadStatus, leadCountry, leadTypeFilter.join(','), typeMatchAll, leadQuality, leadPhone, websiteFilter, websiteReasonFilter, assignmentFilter, teamKey].join('|');
+  useEffect(() => setLeadPage(0), [filtersKey]);
+
+  // The leads table: filtered and paged on the server
+  useEffect(() => {
+    const reqId = ++leadsRequest.current;
+    setLeadsLoading(true);
+    (async () => {
+      const { data, error, count } = await applyLeadFilters(supabase.from('leads').select('*', { count: 'exact' })
+        .order('created_at', { ascending: false }).order('id', { ascending: false }))
+        .range(leadPage * pageSize, (leadPage + 1) * pageSize - 1);
+      if (reqId !== leadsRequest.current) return; // a newer request replaced this one
+      if (error) setErrorMsg(error.message);
+      else {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        setAllLeads(((data ?? []) as any[]).map(row => ({
+          id: row.id,
+          customerNumber: row.customer_number ?? undefined,
+          website: row.website ?? undefined,
+          websiteStatus: row.website_status ?? undefined,
+          websiteStatusSource: row.website_status_source ?? undefined,
+          phoneSource: row.phone_source ?? undefined,
+          quantity: row.quantity ?? 0,
+          clientCode: row.client_code,
+          name: row.name,
+          phone: row.phone ?? '',
+          company: row.company ?? undefined,
+          region: row.region ?? undefined,
+          source: row.source ?? undefined,
+          isSallaStore: row.is_salla_store ?? false,
+          dataQuality: row.data_quality ?? 'normal',
+          status: row.status,
+          assignedTo: row.assigned_to ?? undefined,
+          notes: row.notes ?? undefined,
+          callbackDate: row.callback_date ?? undefined,
+          freeTrialEndDate: row.free_trial_end_date ?? undefined,
+          createdAt: row.created_at,
+          updatedAt: row.updated_at,
+        })));
+        setTotalTeamLeads(count ?? 0);
+      }
+      setLeadsLoading(false);
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [leadPage, refreshVersion, filtersKey]);
 
   useRealtimeRefresh(['leads', 'users', 'meetings'], () => setRefreshVersion(version => version + 1));
 
@@ -198,30 +257,54 @@ export default function ManagerDashboard({ userId }: Props) {
     return { agent, total, won: dealWon, rate: total ? Math.round(dealWon / total * 100) : 0 };
   });
 
+  const nameOf = (id: string) => users.find(u => u.id === id)?.fullName ?? '—';
+  const openAssign = (leadIds: string[]) => {
+    setAssignLeads(leadIds);
+    setAssignTo(distributionTeam.length === 1 ? [distributionTeam[0].id] : []);
+    setAssignMaxOpen('');
+    setAssignModal(true);
+  };
+
+  /** Selected clients: one member = assign_leads; several = distribute_leads_evenly (spread evenly). */
   const handleAssign = async () => {
-    if (!assignTo || assignLeads.length === 0 || assigning || !assignableTelesales.some(u => u.id === assignTo)) return;
+    if (!assignTo.length || assignLeads.length === 0 || assigning) return;
     setAssigning(true);
     setErrorMsg('');
-    const { error } = await supabase.rpc('assign_leads', { p_lead_ids: assignLeads, p_assignee: assignTo });
-    if (error) {
-      setErrorMsg(error.message);
-      setAssigning(false);
-      return;
+    let moved = 0;
+    let summary = '';
+    if (assignTo.length === 1) {
+      const { error } = await supabase.rpc('assign_leads', { p_lead_ids: assignLeads, p_assignee: assignTo[0] });
+      if (error) { setErrorMsg(error.message); setAssigning(false); return; }
+      moved = assignLeads.length;
+      summary = `${nameOf(assignTo[0])} ${moved}`;
+      await Promise.all(assignLeads.map(leadId => recordActivity({
+        leadId,
+        actorId: userId,
+        actorName: me?.fullName || 'Manager',
+        actorRole: 'manager',
+        activityType: 'assignment',
+        outcome: 'Assigned',
+        notes: `Assigned to ${nameOf(assignTo[0])}`,
+      })));
+      await createNotification(assignTo[0], 'New leads assigned', `${moved} client(s) were assigned to you by ${me?.fullName || 'your manager'}.`);
+    } else {
+      const maxOpen = Math.floor(Number(assignMaxOpen));
+      const { data, error } = await supabase.rpc('distribute_leads_evenly', {
+        p_lead_ids: assignLeads,
+        p_user_ids: assignTo,
+        p_max_open_per_user: assignMaxOpen.trim() && maxOpen > 0 ? maxOpen : null,
+      });
+      if (error) { setErrorMsg(error.message); setAssigning(false); return; }
+      const rows = ((data ?? []) as { user_id: string | null; assigned_count: number }[]).map(r => ({ user_id: r.user_id, assigned_count: Number(r.assigned_count) }));
+      moved = rows.filter(r => r.user_id).reduce((sum, r) => sum + r.assigned_count, 0);
+      summary = resultSummary(rows, nameOf);
     }
-    await Promise.all(assignLeads.map(leadId => recordActivity({
-      leadId,
-      actorId: userId,
-      actorName: me?.fullName || 'Manager',
-      actorRole: 'manager',
-      activityType: 'assignment',
-      outcome: 'Assigned',
-      notes: `Assigned to ${users.find(user => user.id === assignTo)?.fullName || 'team member'}`,
-    })));
-    await createNotification(assignTo, 'New leads assigned', `${assignLeads.length} client(s) were assigned to you by ${me?.fullName || 'your manager'}.`);
-    setAllLeads(prev => prev.map(l => assignLeads.includes(l.id) ? { ...l, assignedTo: assignTo, status: 'Assigned' as LeadStatus } : l));
+    const notMoved = assignLeads.length - moved;
+    toast(moved ? t('{n} clients distributed: {list}', { n: moved, list: summary }) : t('No clients were distributed (none match, or everyone reached the limit).'), moved > 0);
+    if (notMoved > 0) setErrorMsg(t('{n} of the selected clients were not distributed (limit reached, or not in your pool).', { n: notMoved }));
     setAssignModal(false);
     setAssignLeads([]);
-    setAssignTo('');
+    setAssignTo([]);
     setSelectedPoolLeads([]);
     setAssigning(false);
     setRefreshVersion(version => version + 1);
@@ -274,31 +357,18 @@ export default function ManagerDashboard({ userId }: Props) {
     }
   };
 
-  const teamMemberIds = new Set(myTeam.map(member => member.id));
-  /** all · manager = assigned to me · team = assigned to someone in my team · unassigned */
-  const matchesAssignment = (assignedTo: string | null | undefined) =>
-    assignmentFilter === 'all' ? true
-      : assignmentFilter === 'unassigned' ? !assignedTo
-      : assignmentFilter === 'team' ? Boolean(assignedTo && teamMemberIds.has(assignedTo))
-      : assignedTo === userId;
-  const poolLeads = allLeads.filter(lead => matchesAssignment(lead.assignedTo));
-  const filteredPool = poolLeads.filter(lead => {
-    const query = leadSearch.toLowerCase();
-    return (!query || lead.name.toLowerCase().includes(query) || lead.phone.includes(query) || (lead.company || '').toLowerCase().includes(query))
-      && (!leadStatus || lead.status === leadStatus)
-      && (!leadCountry || lead.region === leadCountry)
-      && (!leadType || (leadType === 'salla' ? lead.isSallaStore : !lead.isSallaStore))
-      && (!leadQuality || lead.dataQuality === leadQuality)
-      && (!leadPhone || (leadPhone === 'has' ? Boolean(lead.phone) : !lead.phone));
-  });
   const togglePoolLead = (leadId: string) => {
     setSelectedPoolLeads(prev => prev.includes(leadId) ? prev.filter(id => id !== leadId) : [...prev, leadId]);
   };
   // "Select all" = the leads on the current page only; selections on other pages stay.
-  const allPoolSelected = poolLeads.length > 0 && poolLeads.every(lead => selectedPoolLeads.includes(lead.id));
+  const allPoolSelected = allLeads.length > 0 && allLeads.every(lead => selectedPoolLeads.includes(lead.id));
   const toggleAllPoolLeads = () => {
-    const pageIds = new Set(poolLeads.map(lead => lead.id));
+    const pageIds = new Set(allLeads.map(lead => lead.id));
     setSelectedPoolLeads(prev => allPoolSelected ? prev.filter(id => !pageIds.has(id)) : [...new Set([...prev, ...pageIds])]);
+  };
+  const hasFilters = Boolean(leadSearch.trim() || leadStatus || leadCountry || leadTypeFilter.length || leadQuality || leadPhone || websiteFilter || websiteReasonFilter);
+  const clearFilters = () => {
+    setLeadSearch(''); setLeadStatus(''); setLeadCountry(''); setLeadTypeFilter([]); setLeadQuality(''); setLeadPhone(''); setWebsiteFilter(''); setWebsiteReasonFilter('');
   };
 
   /** Manager adds a client himself: it is assigned to him, so he can work it or distribute it to his team. */
@@ -333,30 +403,13 @@ export default function ManagerDashboard({ userId }: Props) {
     setRefreshVersion(version => version + 1);
   };
 
-  /** Same conditions as the pool filters, on raw database rows. */
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const rowMatchesFilters = (row: Record<string, any>) => {
-    const searchQuery = leadSearch.toLowerCase();
-    return matchesAssignment(row.assigned_to as string | null)
-      && (!searchQuery || String(row.name ?? '').toLowerCase().includes(searchQuery) || String(row.phone ?? '').includes(searchQuery) || String(row.company ?? '').toLowerCase().includes(searchQuery))
-      && (!leadStatus || row.status === leadStatus)
-      && (!leadCountry || row.region === leadCountry)
-      && (!leadType || (leadType === 'salla' ? row.is_salla_store : !row.is_salla_store))
-      && (!leadQuality || row.data_quality === leadQuality)
-      && (!leadPhone || (leadPhone === 'has' ? Boolean(row.phone) : !row.phone));
-  };
-  /** Every lead the manager can see (RLS) that matches the filters, newest first. */
-  const loadFilteredRows = async (columns: string) => {
-    const data = await fetchAllPages((from, to) => supabase.from('leads').select(columns)
-      .order('created_at', { ascending: false }).order('id', { ascending: false }).range(from, to));
-    return data.filter(rowMatchesFilters);
-  };
-  /** "Select first N": n larger than the filter results = all of them. */
+  /** "Select first N": the manager's own clients not yet given to the team (assigned_to = me), with the current filters. */
   const selectFirstN = async (n: number) => {
     setErrorMsg('');
     try {
-      const rows = await loadFilteredRows('id, created_at, assigned_to, name, phone, company, status, region, is_salla_store, data_quality');
-      setSelectedPoolLeads(rows.slice(0, n).map(row => row.id as string));
+      const rows = await fetchAllPages((from, to) => applyLeadFilters(supabase.from('leads').select('id')
+        .order('created_at', { ascending: false }).order('id', { ascending: false }), 'manager').range(from, to), n);
+      setSelectedPoolLeads(rows.map(row => row.id as string));
     } catch (error) {
       setErrorMsg(error instanceof Error ? error.message : 'Could not select clients.');
     }
@@ -375,9 +428,8 @@ export default function ManagerDashboard({ userId }: Props) {
           <p className="text-[#6b6b6b] text-sm mt-0.5">{me?.fullName || t('Manager')} — {t('Manager')}</p>
         </div>
         <div className="flex gap-2">
-          {can('leads.distribute') && <Button variant="secondary" size="sm" onClick={() => setDistributeModal(true)}>{t('Distribute evenly')}</Button>}
-          {can('leads.distribute') && poolLeads.length > 0 && (
-            <Button variant="primary" size="sm" disabled={!selectedPoolLeads.length} onClick={() => { setAssignLeads(selectedPoolLeads); setAssignTo(''); setAssignModal(true); }}>
+          {can('leads.distribute') && (
+            <Button variant="primary" size="sm" disabled={!selectedPoolLeads.length} onClick={() => openAssign(selectedPoolLeads)}>
               {t('Distribute Selected ({n})', { n: selectedPoolLeads.length })}
             </Button>
           )}
@@ -451,11 +503,16 @@ export default function ManagerDashboard({ userId }: Props) {
         </Card>
       </div>
 
+      {/* Auto distribution: the manager's clients spread evenly over the chosen team members */}
+      {can('leads.distribute') && (
+        <ManagerAutoDistribute team={distributionTeam} onDone={() => setRefreshVersion(version => version + 1)} />
+      )}
+
       {/* Team Leads Table */}
       <Card className="p-5">
         <div className="flex items-center justify-between mb-4">
-          <h3 className="text-white font-semibold">{t('My Leads Pool ({n} unassigned to agents)', { n: poolLeads.length })}</h3>
-          {poolLeads.length > 0 && (
+          <h3 className="text-white font-semibold">{t('Clients ({n})', { n: totalTeamLeads.toLocaleString('en-US') })}</h3>
+          {allLeads.length > 0 && (
             <button onClick={toggleAllPoolLeads} className="text-[#dfff03] text-xs hover:underline">
               {allPoolSelected ? t('Clear selection') : t('Select all')}
             </button>
@@ -463,21 +520,28 @@ export default function ManagerDashboard({ userId }: Props) {
         </div>
         <div className="flex flex-wrap items-start gap-3 mb-4">
           <SearchInput value={leadSearch} onChange={setLeadSearch} placeholder="Search name, phone, company..." />
-          <Select value={leadStatus} onChange={setLeadStatus} options={[{ value: '', label: 'All Statuses' }, { value: 'New', label: 'New' }, { value: 'Assigned', label: 'Assigned' }, { value: 'Contacted', label: 'Contacted' }, { value: 'Interested', label: 'Interested' }]} className="w-40" />
-          <Select value={leadCountry} onChange={setLeadCountry} options={ROLE_REGION_OPTIONS} className="w-40" />
-          <Select value={leadType} onChange={setLeadType} options={ROLE_TYPE_OPTIONS} className="w-36" />
-          <Select value={leadQuality} onChange={setLeadQuality} options={ROLE_QUALITY_OPTIONS} className="w-36" />
-          <Select value={leadPhone} onChange={setLeadPhone} options={ROLE_PHONE_OPTIONS} className="w-36" />
-          <Select value={assignmentFilter} onChange={setAssignmentFilter} options={[{ value: 'all', label: 'All' }, { value: 'manager', label: 'Distributed to a manager' }, { value: 'team', label: 'My team' }, { value: 'unassigned', label: 'Not distributed' }]} className="w-48" />
+          <Select value={leadStatus} onChange={setLeadStatus} options={STATUS_FILTER_OPTIONS} className="w-40" />
+          <Select value={leadCountry} onChange={setLeadCountry} options={REGION_OPTIONS} className="w-48" />
+          <LeadTypeFilter types={leadTypes} value={leadTypeFilter} onChange={setLeadTypeFilter} matchAll={typeMatchAll} onMatchAllChange={setTypeMatchAll} />
+          <Select value={leadQuality} onChange={setLeadQuality} options={QUALITY_FILTER_OPTIONS} className="w-40" />
+          <Select value={leadPhone} onChange={setLeadPhone} options={PHONE_FILTER_OPTIONS} className="w-36" />
+          <Select value={websiteFilter} onChange={setWebsiteFilter} options={WEBSITE_STATUS_FILTER_OPTIONS} className="w-44" />
+          <Select value={websiteReasonFilter} onChange={setWebsiteReasonFilter} options={WEBSITE_REASON_FILTER_OPTIONS} className="w-52" />
+          <Select value={assignmentFilter} onChange={setAssignmentFilter} options={ASSIGNMENT_OPTIONS} className="w-52" />
+          {hasFilters && <Button variant="ghost" size="sm" onClick={clearFilters}>{t('Clear filters')}</Button>}
           <Button variant="primary" size="sm" onClick={() => { setAddClientError(''); setAddClientOpen(true); }}>{t('+ Add Lead')}</Button>
-          <SelectFirstN selectedCount={selectedPoolLeads.length} max={null} onSelect={selectFirstN} onClear={() => setSelectedPoolLeads([])} />
+          <SelectFirstN selectedCount={selectedPoolLeads.length} max={null} defaultValue="100" onSelect={selectFirstN} onClear={() => setSelectedPoolLeads([])} />
         </div>
-        {poolLeads.length === 0 ? (
-          <p className="text-[#4a4a4a] text-sm py-4">{t('All leads have been distributed to your team members.')}</p>
+        {leadsLoading && allLeads.length === 0 ? (
+          <TableSkeleton />
+        ) : allLeads.length === 0 ? (
+          <p className="text-[#4a4a4a] text-sm py-4">
+            {hasFilters ? t('No clients match these filters.') : assignmentFilter === 'manager' ? t('All leads have been distributed to your team members.') : t('No clients yet.')}
+          </p>
         ) : (
           <div>
             <Table headers={['', 'No.', 'Code', 'Name', 'Phone', 'Company', 'Website', 'Website Status', 'Quantity', 'Status', '']}>
-              {filteredPool.map(l => (
+              {allLeads.map(l => (
                 <Tr key={l.id} onClick={() => setDetailLead(l)}>
                 <Td>
                   <input type="checkbox" checked={selectedPoolLeads.includes(l.id)} onChange={() => togglePoolLead(l.id)} className="accent-[#dfff03]" />
@@ -499,7 +563,7 @@ export default function ManagerDashboard({ userId }: Props) {
                 <Td><StatusBadge status={l.status} /></Td>
                 <Td>
                   <button
-                    onClick={() => { setSelectedPoolLeads([l.id]); setAssignLeads([l.id]); setAssignTo(''); setAssignModal(true); }}
+                    onClick={e => { e.stopPropagation(); openAssign([l.id]); }}
                     className="text-[#dfff03] text-xs hover:underline"
                   >
                     {t('Assign')}
@@ -572,43 +636,44 @@ export default function ManagerDashboard({ userId }: Props) {
         </div>
       </Card>
 
-      {/* Assign leads modal */}
-      <DistributeLeadsModal
-        open={distributeModal}
-        onClose={() => setDistributeModal(false)}
-        agents={recipientAgents}
-        managerPool
-        onDone={() => setRefreshVersion(version => version + 1)}
-      />
-
       <Modal open={assignModal} onClose={() => setAssignModal(false)} title="Distribute Leads to Team Member">
         <div className="space-y-4">
-          <p className="text-[#a0a0a0] text-sm">{t('Assign leads from your pool to yourself or a telesales agent on your team.')}</p>
+          <p className="text-[#a0a0a0] text-sm">{t('Choose one team member, or several to spread the clients evenly between them.')}</p>
           <div>
-            <label className="block text-xs text-[#a0a0a0] mb-2">{t('Assign to:')}</label>
-            <div className="space-y-2">
-              {assignableTelesales.map(u => {
-                const count = statsFor(u.id).total;
-                return (
-                  <button
-                    key={u.id}
-                    onClick={() => setAssignTo(u.id)}
-                    className={`w-full text-start p-3 rounded-lg border transition-all ${assignTo === u.id ? 'border-[#dfff03] bg-[#dfff03]/5' : 'border-[#2a2a2a] bg-[#1a1a1a] hover:border-[#3a3a3a]'}`}
-                  >
-                    <div className="flex items-center gap-2 text-white text-sm font-medium">
-                      {u.id === userId ? t('{name} (me)', { name: u.fullName }) : u.fullName} <RoleBadge role={u.role} />
-                    </div>
-                    <div className="text-[#6b6b6b] text-xs">{t('{n} leads currently assigned', { n: count })}</div>
-                  </button>
-                );
-              })}
+            <div className="mb-2 flex items-center justify-between">
+              <label className="block text-xs text-[#a0a0a0]">{t('Assign to:')}</label>
+              {distributionTeam.length > 1 && (
+                <button type="button" onClick={() => setAssignTo(assignTo.length === distributionTeam.length ? [] : distributionTeam.map(u => u.id))} className="text-xs text-[#dfff03] hover:underline">
+                  {assignTo.length === distributionTeam.length ? t('Clear all') : t('Select all')}
+                </button>
+              )}
+            </div>
+            {distributionTeam.length === 0 && <p className="text-sm text-[#6b6b6b]">{t('No active telesales in your team.')}</p>}
+            <div className="max-h-64 space-y-2 overflow-y-auto">
+              {distributionTeam.map(u => (
+                <label
+                  key={u.id}
+                  className={`flex w-full cursor-pointer items-center gap-3 p-3 rounded-lg border transition-all ${assignTo.includes(u.id) ? 'border-[#dfff03] bg-[#dfff03]/5' : 'border-[#2a2a2a] bg-[#1a1a1a] hover:border-[#3a3a3a]'}`}
+                >
+                  <input type="checkbox" checked={assignTo.includes(u.id)} onChange={() => setAssignTo(prev => prev.includes(u.id) ? prev.filter(id => id !== u.id) : [...prev, u.id])} className="accent-[#dfff03]" />
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 text-white text-sm font-medium">{u.fullName} <RoleBadge role={u.role} /></div>
+                    <div className="text-[#6b6b6b] text-xs">{t('{n} leads currently assigned', { n: statsFor(u.id).total })}</div>
+                  </div>
+                </label>
+              ))}
             </div>
           </div>
+          {assignTo.length > 1 && (
+            <label className="block text-xs text-[#a0a0a0]">{t('Max open clients per agent (optional)')}
+              <input type="number" min="1" value={assignMaxOpen} onChange={e => setAssignMaxOpen(e.target.value)} placeholder={t('No limit')} className="mt-1 w-full bg-[#1a1a1a] border border-[#2a2a2a] rounded px-3 py-2 text-sm text-white" />
+            </label>
+          )}
           <div className="bg-[#1a1a1a] rounded p-3 text-xs text-[#6b6b6b]">
             {assignLeads.length > 0 ? t('{n} lead(s) selected', { n: assignLeads.length }) : t('Select leads from your pool first')}
           </div>
           <div className="flex gap-2">
-            <Button variant="primary" disabled={!assignTo || assigning} onClick={handleAssign}>{assigning ? t('Saving...') : t('Assign Leads')}</Button>
+            <Button variant="primary" disabled={!assignTo.length || assigning} onClick={handleAssign}>{assigning ? t('Saving...') : assignTo.length > 1 ? t('Distribute evenly') : t('Assign Leads')}</Button>
             <Button variant="ghost" onClick={() => setAssignModal(false)}>{t('Cancel')}</Button>
           </div>
         </div>

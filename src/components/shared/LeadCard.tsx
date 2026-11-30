@@ -12,6 +12,7 @@ import WhatsAppButton from './WhatsAppButton';
 import { websiteCategoryLabel } from './WebsiteChecks';
 import { usePermissions } from '../../hooks/usePermissions';
 import { LeadTypeBadges, LeadTypeChecklist, useLeadTypes } from './LeadTypes';
+import RequestMeetingModal from './RequestMeetingModal';
 
 type Role = 'admin' | 'manager' | 'sales' | 'telesales' | 'sales_telesales';
 
@@ -113,6 +114,7 @@ export default function LeadCard({ leadId, role, onClose }: { leadId: string; ro
   const [typesDraft, setTypesDraft] = useState<string[] | null>(null);
   const [typesSaving, setTypesSaving] = useState(false);
   const [typesError, setTypesError] = useState('');
+  const [requestingMeeting, setRequestingMeeting] = useState(false);
 
   const fmtDateTime = (iso: string | null | undefined) =>
     iso ? new Date(iso).toLocaleString(dateLocale(lang), { dateStyle: 'medium', timeStyle: 'short' }) : '—';
@@ -163,10 +165,11 @@ export default function LeadCard({ leadId, role, onClose }: { leadId: string; ro
   useRealtimeRefresh(['client_comments'], () => { if (!editing) void load(true); });
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    // While the meeting request modal is open, Esc closes only that modal
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !requestingMeeting) onClose(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, [onClose, requestingMeeting]);
 
   const lead = data?.lead;
 
@@ -246,6 +249,8 @@ export default function LeadCard({ leadId, role, onClose }: { leadId: string; ro
 
   const canRecheck = role === 'admin' || role === 'manager';
   const canOpenDeals = role !== 'telesales';
+  // Telesales / manager (and admin) ask for a meeting; the manager above them assigns a sales (request_meeting with no sales).
+  const canRequestMeeting = role === 'telesales' || role === 'sales_telesales' || role === 'manager' || role === 'admin';
 
   const input = 'w-full bg-[#1a1a1a] border border-[#2a2a2a] rounded px-3 py-2 text-sm text-white placeholder-[#4a4a4a] focus:outline-none focus:border-[#dfff03]/60';
   const regionOptions = REGION_OPTIONS.slice(1);
@@ -293,6 +298,7 @@ export default function LeadCard({ leadId, role, onClose }: { leadId: string; ro
               <div className="flex flex-wrap items-center gap-2">
                 {lead.phone && <WhatsAppButton leadId={lead.id} leadStatus={lead.status} allowTemplatePick />}
                 {data.can_edit && can('leads.edit') && !editing && <Button size="sm" variant="secondary" onClick={startEdit}>{t('Edit')}</Button>}
+                {canRequestMeeting && <Button size="sm" onClick={() => setRequestingMeeting(true)}>{t('Needs Meeting')}</Button>}
                 {saveMsg && <span className="text-xs text-[#64dc78]">{saveMsg}</span>}
               </div>
 
@@ -531,6 +537,10 @@ export default function LeadCard({ leadId, role, onClose }: { leadId: string; ro
           )}
         </div>
       </aside>
+      <RequestMeetingModal
+        lead={requestingMeeting && lead ? { id: lead.id, name: lead.name } : null}
+        onClose={() => setRequestingMeeting(false)}
+      />
     </div>
   );
 }

@@ -14,9 +14,9 @@ import {
 import { addClientComment, loadClientComments } from "../../data/clientComments"
 
 import { recordActivity } from "../../data/activityLog"
+import RequestMeetingModal from "../shared/RequestMeetingModal"
 
 import {
-  Avatar,
   Button,
   Card,
   KpiCard,
@@ -81,14 +81,6 @@ const ROLE_PHONE_OPTIONS = [
   { value: "has", label: "Has phone" },
   { value: "missing", label: "No phone" },
 ]
-
-const ROLE_NAMES: Record<string, string> = {
-  admin: "Admin",
-  manager: "Manager",
-  sales: "Sales",
-  telesales: "Telesales",
-  sales_telesales: "Telesales + Sales",
-}
 
 const CALL_STATUS_OPTIONS: { value: LeadStatus; label: string }[] = [
   { value: "No Answer", label: "No Answer" },
@@ -300,7 +292,8 @@ export default function TelesalesDashboard({ userId, role = "telesales" }: Props
 
             .eq("requested_by", userId)
 
-            .eq("status", "pending")
+            // new = waiting for the manager to assign a sales; pending = assigned, waiting for the sales
+            .in("status", ["new", "pending"])
 
             .in("lead_id", leadIds)
 
@@ -391,33 +384,11 @@ export default function TelesalesDashboard({ userId, role = "telesales" }: Props
 
   const [freeTrialEnd, setFreeTrialEnd] = useState("")
 
-  const [forwardTo, setForwardTo] = useState("")
-
-  const [meetingRequestNotes, setMeetingRequestNotes] = useState("")
-
-  const [preferredMeetingDate, setPreferredMeetingDate] = useState("")
-
-  const [requestingMeeting, setRequestingMeeting] = useState(false)
-
   const [meetingRequests, setMeetingRequests] = useState<
     PendingLeadMeetingRequest[]
   >([])
 
   const [newComment, setNewComment] = useState("")
-
-  // Meeting host: any active sales, manager or admin (061); the caller can pick himself.
-  const salesUsers = users
-    .filter(
-      (u) =>
-        ["sales", "sales_telesales", "manager", "admin"].includes(u.role) && u.status === "active",
-    )
-    .sort(
-      (a, b) =>
-        Number(b.id === userId) - Number(a.id === userId) ||
-        a.fullName.localeCompare(b.fullName),
-    )
-
-  const [forwardError, setForwardError] = useState("")
 
   const saveCustomerNumber = async (leadId: string) => {
     const value = editingCustomerNumber.trim()
@@ -818,74 +789,17 @@ export default function TelesalesDashboard({ userId, role = "telesales" }: Props
     setRefreshVersion((version) => version + 1)
   }
 
-  const requestMeeting = async () => {
-    if (!forwardModal || requestingMeeting) return
-
-    if (!forwardTo) {
-      setForwardError("Choose the employee")
-      return
-    }
-
-    const preferredDate = preferredMeetingDate
-      ? new Date(preferredMeetingDate)
-      : null
-    if (
-      preferredDate &&
-      (Number.isNaN(preferredDate.getTime()) ||
-        preferredDate.getTime() <= Date.now())
-    ) {
-      setForwardError("Preferred meeting time must be in the future.")
-      return
-    }
-
-    setRequestingMeeting(true)
-
-    setForwardError("")
-
-    const { data: createdRequestId, error } = await supabase.rpc(
-      "request_meeting",
-      {
-      target_lead_id: forwardModal.id,
-
-      target_sales_id: forwardTo,
-
-      request_notes: meetingRequestNotes.trim() || null,
-
-      preferred_meeting_date: preferredDate?.toISOString() ?? null,
-      },
-    )
-
-    if (error) {
-      setForwardError(error.message)
-
-      setRequestingMeeting(false)
-
-      return
-    }
-
+  // The shared modal sends request_meeting(…, target_sales_id = null); here only the queue is updated.
+  const onMeetingRequested = (request: { id: string; leadId: string; preferredDate: string }) => {
     setMeetingRequests((current) => [
-      ...current.filter((item) => item.leadId !== forwardModal.id),
-      {
-        id: createdRequestId,
-        leadId: forwardModal.id,
-        preferredDate: preferredDate?.toISOString() ?? null,
-      },
+      ...current.filter((item) => item.leadId !== request.leadId),
+      request,
     ])
     setLeads((current) =>
       current.map((lead) =>
-        lead.id === forwardModal.id ? { ...lead, needsMeeting: true } : lead,
+        lead.id === request.leadId ? { ...lead, needsMeeting: true } : lead,
       ),
     )
-
-    setForwardModal(null)
-
-    setForwardTo("")
-
-    setMeetingRequestNotes("")
-
-    setPreferredMeetingDate("")
-
-    setRequestingMeeting(false)
   }
 
   const cancelMeetingRequest = async (leadId: string) => {
@@ -1358,13 +1272,7 @@ export default function TelesalesDashboard({ userId, role = "telesales" }: Props
                       <Button
                         variant="primary"
                         size="sm"
-                        onClick={() => {
-                          setForwardModal(lead)
-                          setForwardTo(salesUsers.length === 1 ? salesUsers[0].id : "")
-                          setForwardError("")
-                          setMeetingRequestNotes(lead.notes ?? "")
-                          setPreferredMeetingDate("")
-                        }}
+                        onClick={() => setForwardModal(lead)}
                       >
                         {t("Needs Meeting")}
                       </Button>
@@ -1638,91 +1546,12 @@ export default function TelesalesDashboard({ userId, role = "telesales" }: Props
         )}
       </Modal>
 
-      {/* Meeting Request Modal */}
-      <Modal
-        open={!!forwardModal}
+      {/* Meeting Request Modal: no sales choice, the request goes to the manager */}
+      <RequestMeetingModal
+        lead={forwardModal}
         onClose={() => setForwardModal(null)}
-        title={t("Request Meeting — {name}", { name: forwardModal?.name ?? "" })}
-      >
-        {forwardModal && (
-          <div className="space-y-4">
-            <p className="text-[#a0a0a0] text-sm">
-              {t("Choose the employee who will hold the meeting. They will accept the request and set the meeting time.")}
-            </p>
-            {forwardError && (
-              <div role="alert" className="rounded border border-[#ff6464]/30 bg-[#ff6464]/10 p-3 text-sm text-[#ff8888] anim-shake">
-                {t(forwardError)}
-              </div>
-            )}
-            {salesUsers.length === 0 && (
-              <div className="text-sm text-[#ffc832]">{t("No active employees to hold the meeting.")}</div>
-            )}
-            <div className="space-y-2">
-              {salesUsers.map((u) => (
-                <button
-                  key={u.id}
-                  onClick={() => {
-                    setForwardTo(u.id)
-                    setForwardError("")
-                  }}
-                  className={`w-full text-start p-3 rounded-lg border transition-all ${
-                    forwardTo === u.id
-                      ? "border-[#dfff03] bg-[#dfff03]/5"
-                      : "border-[#2a2a2a] bg-[#1a1a1a] hover:border-[#3a3a3a]"
-                  }`}
-                >
-                  <div className="flex items-center gap-2">
-                    <Avatar name={u.fullName} size="sm" />
-                    <span className="text-white text-sm">
-                      {u.id === userId ? t("{name} (me)", { name: u.fullName }) : u.fullName}
-                    </span>
-                    <span className="ms-auto text-xs text-[#6b6b6b]">{t(ROLE_NAMES[u.role] ?? u.role)}</span>
-                  </div>
-                </button>
-              ))}
-            </div>
-            <div>
-              <label className="block text-xs text-[#a0a0a0] mb-1">
-                {t("Meeting Notes")}
-              </label>
-              <label className="mt-3 block text-xs text-[#a0a0a0]">
-                {t("Preferred date and time (optional)")}
-                <input
-                  type="datetime-local"
-                  value={preferredMeetingDate}
-                  min={new Date(Date.now() + 60_000).toISOString().slice(0, 16)}
-                  onChange={(event) =>
-                    setPreferredMeetingDate(event.target.value)
-                  }
-                  className="mt-1 w-full rounded border border-[#2a2a2a] bg-[#1a1a1a] px-3 py-2 text-sm text-white focus:border-[#dfff03]/60 focus:outline-none"
-                />
-              </label>
-              <textarea
-                value={meetingRequestNotes}
-                onChange={(e) => setMeetingRequestNotes(e.target.value)}
-                rows={3}
-                className="w-full resize-none rounded border border-[#2a2a2a] bg-[#1a1a1a] px-3 py-2 text-sm text-white focus:border-[#dfff03]/60 focus:outline-none"
-              />
-            </div>
-            <div className="flex gap-2">
-              <Button
-                variant="primary"
-                disabled={requestingMeeting}
-                onClick={requestMeeting}
-              >
-                {requestingMeeting ? t("Sending...") : t("Request Meeting")}
-              </Button>
-              <Button
-                variant="ghost"
-                disabled={requestingMeeting}
-                onClick={() => setForwardModal(null)}
-              >
-                {t("Cancel")}
-              </Button>
-            </div>
-          </div>
-        )}
-      </Modal>
+        onSent={onMeetingRequested}
+      />
       <DealCreateModal
         open={Boolean(dealLeadId)}
         onClose={() => setDealLeadId(null)}

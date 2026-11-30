@@ -21,6 +21,8 @@ Not in the repo yet: `000b`. Add it to `supabase/migrations/` as soon as you hav
 ```
 Lead (owned by TELESALES only; never reassigned to sales)
  → telesales: request_meeting(target_lead_id, target_sales_id, request_notes, preferred_meeting_date)
+ → telesales / manager "Needs meeting" (RequestMeetingModal): request_meeting(…, target_sales_id = null, …) → status `new`, routed to the requester's manager (manager's request → admin)
+ → manager / admin inbox (MeetingRequestsManagement): get_meeting_requests_manage(p_statuses, p_limit, p_offset) → assign_meeting_request(target_request_id, target_sales_id) (sales of his team) → `pending`
  → sales: accept_meeting_request(target_request_id, target_proposed_date) / decline_meeting_request
  → sales: create_deal(target_lead_id, target_package_id, target_price_sar, target_start_date, deal_notes)
           attach_recording(deal, path) · upload contract → attach_contract(deal, path)  (creates a queued review, returns review id)
@@ -43,7 +45,7 @@ Distribution / attendance / meeting link (SQL **not in the repo yet** — save i
 - `deals`: `lead_id, package_id, sales_user_id, telesales_user_id, closed_by_user_id, price_sar (closing price), list_price_sar, min_price_sar, below_min_price, start_date, end_date, recording_path, contract_path, status (draft|contract_uploaded|pending_approval|approved|active|cancelled), approved_by, approved_at, fx_at_approval`
   - `deals.commission_percent`, `deals.commission_sar` (011): a cache kept up to date automatically by the DB. **Read-only** — never write them from the client.
 - `users.commission_percent` (011): kept in sync with `user_commission_rates.closer_percent`.
-- `meeting_requests`: `lead_id, requested_by, assigned_sales_id, notes, preferred_date, status (pending|accepted|declined|cancelled)`
+- `meeting_requests`: `lead_id, requested_by, assigned_sales_id, notes, preferred_date, status (new|pending|accepted|declined|cancelled)` — `assigned_sales_id` is null while `new`. **The SQL for `new` / `get_meeting_requests_manage` / `assign_meeting_request` is live but not in the repo yet: save it as the next numbered migration.**
 - `meetings`: `lead_id, booked_by, assigned_sales_id, proposed_date, telesales_notes, outcome` + snapshot (056) `lead_name, lead_phone, client_code, lead_website` (also on `meeting_requests`; filled/synced by triggers). Sales can't read the telesales lead (RLS), so meeting/request screens read the snapshot, never a `leads` join.
 - Custom service deal (056): `create_custom_deal(target_lead_id, custom_service_name, custom_duration_months, target_price_sar, target_start_date, deal_notes)`; `deals.package_id` is null, `package_name` = service name, `list_price_sar` = price, `min_price_sar` = 0. Always show `deals.package_name`; never assume `package_id` or join `packages`.
 - `packages`: `name, description, features text[], duration_months, price_sar, min_price_sar, is_active`

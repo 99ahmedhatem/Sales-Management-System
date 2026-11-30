@@ -95,7 +95,8 @@ export interface MeetingRequest {
 
   requestedByName: string
 
-  assignedSalesId: string
+  /** null while a request is `new` (waiting for the manager to assign a sales). */
+  assignedSalesId: string | null
 
   assignedSalesName: string
 
@@ -113,7 +114,7 @@ export interface MeetingRequestRow {
 
   requested_by: string
 
-  assigned_sales_id: string
+  assigned_sales_id: string | null
 
   notes: string | null
 
@@ -223,7 +224,7 @@ export function mapMeetingRequest(
 
     assignedSalesId: row.assigned_sales_id,
 
-    assignedSalesName: users.get(row.assigned_sales_id) ?? "",
+    assignedSalesName: row.assigned_sales_id ? (users.get(row.assigned_sales_id) ?? "") : "",
 
     notes: row.notes ?? "",
 
@@ -363,7 +364,7 @@ export async function loadMeetingRequestsPage(options: {
   const rows = (data ?? []) as MeetingRequestRow[]
 
   const summaries = await loadSummaries([
-    ...new Set(rows.flatMap((row) => [row.requested_by, row.assigned_sales_id])),
+    ...new Set(rows.flatMap((row) => [row.requested_by, row.assigned_sales_id]).filter((id): id is string => Boolean(id))),
   ])
 
   if (!("users" in summaries))
@@ -378,40 +379,65 @@ export async function loadMeetingRequestsPage(options: {
   }
 }
 
-export async function loadManageableMeetingRequestsPage(options: {
-  page: number;
-  pageSize: number;
-  /** Requests this user sent or must answer (admin / manager scope filter). */
-  participantIds?: string[] | null;
-}): Promise<LoadResult<MeetingRequest[]>> {
-  const from = options.page * options.pageSize;
-  let query = supabase
-    .from("meeting_requests")
-    .select(
-      REQUEST_COLUMNS,
-      { count: "exact" },
-    )
-    .eq("status", "pending");
-  if (options.participantIds?.length)
-    query = query.or(participantFilter(["requested_by", "assigned_sales_id"], options.participantIds));
-  const { data, error, count } = await query
-    .order("created_at", { ascending: false })
-    .range(from, from + options.pageSize - 1);
+export type MeetingRequestStatus = "new" | "pending" | "accepted" | "declined" | "cancelled"
 
-  if (error) return { data: null, count: 0, error: error.message };
+export interface ManagedMeetingRequest extends MeetingRequest {
+  status: MeetingRequestStatus
+  requestedByRole: string
+  /** The manager (or admin) this request was routed to for assigning. */
+  routeManagerId: string | null
+}
 
-  const rows = (data ?? []) as MeetingRequestRow[];
-  const summaries = await loadSummaries([
-    ...new Set(rows.flatMap((row) => [row.requested_by, row.assigned_sales_id])),
-  ]);
-  if (!("users" in summaries))
-    return { data: null, count: 0, error: summaries.error };
+interface ManagedMeetingRequestRow {
+  id: string
+  lead_id: string
+  status: MeetingRequestStatus
+  preferred_date: string | null
+  notes: string | null
+  created_at: string
+  requested_by: string
+  requested_by_name: string | null
+  requested_by_role: string | null
+  assigned_sales_id: string | null
+  assigned_sales_name: string | null
+  route_manager_id: string | null
+  lead_name: string | null
+  lead_phone: string | null
+  client_code: string | null
+  lead_website: string | null
+}
 
+/**
+ * Manager / admin inbox: get_meeting_requests_manage returns the requests this user may see
+ * (manager: routed to him or his team; admin: all), names and client snapshot included.
+ */
+export async function loadManagedMeetingRequests(
+  statuses: MeetingRequestStatus[] = ["new", "pending"],
+  limit = 500,
+): Promise<{ data: ManagedMeetingRequest[]; error: null } | { data: null; error: string }> {
+  const { data, error } = await supabase.rpc("get_meeting_requests_manage", {
+    p_statuses: statuses,
+    p_limit: limit,
+    p_offset: 0,
+  })
+  if (error) return { data: null, error: error.message }
+  const rows = (Array.isArray(data) ? data : []) as ManagedMeetingRequestRow[]
   return {
-    data: rows.map((row) =>
-      mapMeetingRequest(row, summaries.users),
-    ),
-    count: count ?? 0,
+    data: rows.map((row) => ({
+      id: row.id,
+      leadId: row.lead_id,
+      ...snapshotFields(row),
+      status: row.status,
+      requestedBy: row.requested_by,
+      requestedByName: row.requested_by_name ?? "",
+      requestedByRole: row.requested_by_role ?? "",
+      assignedSalesId: row.assigned_sales_id,
+      assignedSalesName: row.assigned_sales_name ?? "",
+      routeManagerId: row.route_manager_id,
+      notes: row.notes ?? "",
+      preferredDate: row.preferred_date,
+      createdAt: row.created_at,
+    })),
     error: null,
-  };
+  }
 }

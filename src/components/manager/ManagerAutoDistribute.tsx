@@ -26,7 +26,7 @@ export function resultSummary(rows: ResultRow[], nameOf: (id: string) => string)
 }
 
 /**
- * Manager auto distribution: the source is the leads assigned to the manager (the DB picks them from the caller's role),
+ * Manager auto distribution: the source is the fully unassigned leads (assigned_to is null), not the manager's own,
  * spread evenly over the chosen team members. count_unassigned_leads previews, distribute_unassigned_leads moves.
  */
 export default function ManagerAutoDistribute({ team, onDone }: { team: TeamAgent[]; onDone: () => void }) {
@@ -105,7 +105,7 @@ export default function ManagerAutoDistribute({ team, onDone }: { team: TeamAgen
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="font-semibold text-white">{t('Auto distribution')}</h3>
-          <p className="mt-0.5 text-xs text-[#6b6b6b]">{t('Spreads the clients waiting with you evenly over the team members you choose.')}</p>
+          <p className="mt-0.5 text-xs text-[#6b6b6b]">{t('Takes unassigned clients and spreads them evenly over the team members you choose.')}</p>
         </div>
         <span className="rounded bg-[#dfff03]/10 px-2 py-1 text-xs text-[#dfff03]" aria-live="polite">
           {counting ? t('Counting...') : available === null ? '—' : t('{n} available to distribute', { n: available.toLocaleString('en-US') })}
@@ -126,7 +126,7 @@ export default function ManagerAutoDistribute({ team, onDone }: { team: TeamAgen
             )}
           </div>
           {team.length === 0 ? (
-            <p className="text-sm text-[#6b6b6b]">{t('No active telesales in your team.')}</p>
+            <p className="text-sm text-[#6b6b6b]">{t('No active team members to distribute to.')}</p>
           ) : (
             <div className="max-h-56 space-y-1 overflow-y-auto">
               {team.map(a => (

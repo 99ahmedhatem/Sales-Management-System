@@ -1337,4 +1337,12 @@ export const ar: Record<string, string> = {
   "Spreads the clients waiting with you evenly over the team members you choose.": "بيوزّع العملاء اللي عندك بالتساوي على الموظفين اللي تختارهم من فريقك.",
   "{n} available to distribute": "{n} متاح للتوزيع",
   "Distribute automatically ({n})": "وزّع تلقائيًا ({n})",
+  "Not distributed (with me)": "غير موزّع (عندي)",
+  "Distributed (to my team)": "موزّع (لفريقي)",
+  "You gave them to your team": "وزّعتهم على فريقك",
+  "Distribution": "التوزيع",
+  "Distributed to": "موزّع",
+  "With me": "عندي",
+  "No active team members to distribute to.": "مفيش موظفين نشطين في فريقك للتوزيع عليهم.",
+  "Takes unassigned clients and spreads them evenly over the team members you choose.": "بياخد من العملاء غير الموزّعين خالص ويوزّعهم بالتساوي على الموظفين اللي تختارهم من فريقك.",
 };

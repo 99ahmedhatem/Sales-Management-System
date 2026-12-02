@@ -23,14 +23,23 @@ import ClientContact from '../shared/ClientContact';
 import { AttendanceControl, formatMeetingDate, MeetingWhatsAppButton } from '../shared/MeetingActions';
 import { usePermissions } from '../../hooks/usePermissions';
 
-/** Matches no row: used when "My team" is chosen and the team is empty. */
-const NO_ROW = '00000000-0000-0000-0000-000000000000';
-
-const ASSIGNMENT_OPTIONS = [
-  { value: 'manager', label: 'Waiting with me to distribute' },
-  { value: 'team', label: 'Distributed to my team' },
-  { value: 'all', label: 'All' },
+/**
+ * Distribution filter on the manager's clients:
+ * not_distributed = still with me (assigned_to = me);
+ * distributed = I gave them to someone in my team (assigned_by = me, assigned_to = someone else).
+ */
+const DISTRIBUTION_FILTER = [
+  { value: '', label: 'All' },
+  { value: 'not_distributed', label: 'Not distributed (with me)' },
+  { value: 'distributed', label: 'Distributed (to my team)' },
 ];
+const DISTRIBUTION_ROLES = ['telesales', 'sales', 'sales_telesales'];
+
+/** manager_distribution_counts() can arrive as an object or a one-row array. */
+function distributionCounts(data: unknown) {
+  const row = (Array.isArray(data) ? data[0] : data) as { not_distributed?: number | string; distributed?: number | string } | null;
+  return { notDistributed: Number(row?.not_distributed ?? 0), distributed: Number(row?.distributed ?? 0) };
+}
 
 interface Props {
   userId: string;
@@ -67,10 +76,10 @@ export default function ManagerDashboard({ userId }: Props) {
     setUpcomingMeetings(prev => prev.map(m => (m.id === id ? { ...m, ...patch } : m)));
 
   const telesalesTeam = myTeam.filter(u => u.role === 'telesales' || u.role === 'sales_telesales');
-  // Recipients: active telesales / sales + telesales of the manager's own team (the DB rejects anyone else)
-  const distributionTeam = telesalesTeam.filter(u => u.status === 'active').map(u => ({ id: u.id, fullName: u.fullName, role: u.role }));
-  const teamIds = myTeam.map(u => u.id);
-  const teamKey = teamIds.join(',');
+  // Recipients: active telesales / sales / sales + telesales of the manager's own team (the DB rejects anyone else)
+  const distributionTeam = myTeam
+    .filter(u => DISTRIBUTION_ROLES.includes(u.role) && u.status === 'active')
+    .map(u => ({ id: u.id, fullName: u.fullName, role: u.role }));
   const salesTeam = myTeam.filter(u => u.role === 'sales' || u.role === 'sales_telesales');
 
   // Distribute selected (to one or several team members)
@@ -94,7 +103,7 @@ export default function ManagerDashboard({ userId }: Props) {
   const [leadPhone, setLeadPhone] = useState('');
   const [websiteFilter, setWebsiteFilter] = useState('');
   const [websiteReasonFilter, setWebsiteReasonFilter] = useState('');
-  const [assignmentFilter, setAssignmentFilter] = useState('manager');
+  const [assignmentFilter, setAssignmentFilter] = useState('not_distributed');
   const [leadsLoading, setLeadsLoading] = useState(true);
   const leadsRequest = useRef(0);
   const [detailLead, setDetailLead] = useState<Lead | null>(null);
@@ -140,9 +149,8 @@ export default function ManagerDashboard({ userId }: Props) {
         // Meetings hosted by the manager himself or his team (061: a manager can host meetings too)
         const hostIds = [userId, ...teamIds];
         const now = new Date().toISOString();
-        const [receivedRes, distributedRes, workedRes, leadStatsRes, upcomingRes, attendedRes, missedRes, ...salesCountRes] = await Promise.all([
-          supabase.from('leads').select('id', { count: 'exact', head: true }).eq('assigned_to', userId),
-          teamIds.length ? supabase.from('leads').select('id', { count: 'exact', head: true }).in('assigned_to', teamIds) : Promise.resolve({ count: 0, error: null }),
+        const [distributionRes, workedRes, leadStatsRes, upcomingRes, attendedRes, missedRes, ...salesCountRes] = await Promise.all([
+          supabase.rpc('manager_distribution_counts'),
           teamIds.length ? supabase.rpc('get_worked_clients_count', { p_user_ids: teamIds }) : Promise.resolve({ data: 0, error: null }),
           supabase.rpc('get_team_lead_stats', { p_user_ids: [userId, ...teamIds] }),
           loadMeetingsPage({ page: 0, pageSize: 10, assignedSalesIds: [userId, ...salesIds], outcome: 'Scheduled', proposedAfter: now }),
@@ -150,14 +158,15 @@ export default function ManagerDashboard({ userId }: Props) {
           supabase.from('meetings').select('id', { count: 'exact', head: true }).in('assigned_sales_id', hostIds).is('attended_at', null).lt('proposed_date', now),
           ...salesIds.flatMap(id => [meetingCount(id), meetingCount(id, 'Deal Closed – Won')]),
         ]);
-        const countError = receivedRes.error?.message || distributedRes.error?.message || workedRes.error?.message
+        const countError = distributionRes.error?.message || workedRes.error?.message
           || leadStatsRes.error?.message || upcomingRes.error || attendedRes.error?.message || missedRes.error?.message
           || salesCountRes.find(res => res.error)?.error?.message;
         if (countError) setErrorMsg(countError);
         setLeadStats(Object.fromEntries(((leadStatsRes.data ?? []) as { user_id: string; total: number; contacted: number; converted: number }[])
           .map(row => [row.user_id, { total: Number(row.total), contacted: Number(row.contacted), converted: Number(row.converted) }])));
-        setReceivedCount(receivedRes.count ?? 0);
-        setDistributedCount(distributedRes.count ?? 0);
+        const counts = distributionCounts(distributionRes.data);
+        setReceivedCount(counts.notDistributed);
+        setDistributedCount(counts.distributed);
         setWorkedClientCount(Number(workedRes.data ?? 0));
         setUpcomingMeetings(upcomingRes.data ?? []);
         setAttendedCount(attendedRes.count ?? 0);
@@ -173,7 +182,7 @@ export default function ManagerDashboard({ userId }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshVersion]);
 
-  /** Every list filter; `assignment` overrides the assignment filter ("Select first N" always uses 'manager'). */
+  /** Every list filter; `assignment` overrides the distribution filter ("Select first N" always uses 'not_distributed'). */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const applyLeadFilters = (query: any, assignment = assignmentFilter) => {
     let q = query;
@@ -188,8 +197,8 @@ export default function ManagerDashboard({ userId }: Props) {
     if (websiteFilter === 'working' || websiteFilter === 'not_working') q = q.eq('website_status', websiteFilter);
     if (websiteFilter === 'unchecked') q = q.not('website', 'is', null).is('website_checked_at', null).is('website_status', null);
     if (websiteReasonFilter) q = q.eq('website_check_category', websiteReasonFilter);
-    if (assignment === 'manager') q = q.eq('assigned_to', userId);
-    else if (assignment === 'team') q = teamIds.length ? q.in('assigned_to', teamIds) : q.eq('id', NO_ROW);
+    if (assignment === 'not_distributed') q = q.eq('assigned_to', userId);
+    else if (assignment === 'distributed') q = q.eq('assigned_by', userId).neq('assigned_to', userId).not('assigned_to', 'is', null);
     return q;
   };
 
@@ -199,7 +208,7 @@ export default function ManagerDashboard({ userId }: Props) {
     return () => clearTimeout(timer);
   }, [leadSearch]);
 
-  const filtersKey = [debouncedSearch, leadStatus, leadCountry, leadTypeFilter.join(','), typeMatchAll, leadQuality, leadPhone, websiteFilter, websiteReasonFilter, assignmentFilter, teamKey].join('|');
+  const filtersKey = [debouncedSearch, leadStatus, leadCountry, leadTypeFilter.join(','), typeMatchAll, leadQuality, leadPhone, websiteFilter, websiteReasonFilter, assignmentFilter].join('|');
   useEffect(() => setLeadPage(0), [filtersKey]);
 
   // The leads table: filtered and paged on the server
@@ -232,6 +241,7 @@ export default function ManagerDashboard({ userId }: Props) {
           dataQuality: row.data_quality ?? 'normal',
           status: row.status,
           assignedTo: row.assigned_to ?? undefined,
+          assignedBy: row.assigned_by ?? undefined,
           notes: row.notes ?? undefined,
           callbackDate: row.callback_date ?? undefined,
           freeTrialEndDate: row.free_trial_end_date ?? undefined,
@@ -399,7 +409,7 @@ export default function ManagerDashboard({ userId }: Props) {
     }
     setNewClient(EMPTY_CLIENT);
     setAddClientOpen(false);
-    setAssignmentFilter('manager');
+    setAssignmentFilter('not_distributed');
     setRefreshVersion(version => version + 1);
   };
 
@@ -408,7 +418,7 @@ export default function ManagerDashboard({ userId }: Props) {
     setErrorMsg('');
     try {
       const rows = await fetchAllPages((from, to) => applyLeadFilters(supabase.from('leads').select('id')
-        .order('created_at', { ascending: false }).order('id', { ascending: false }), 'manager').range(from, to), n);
+        .order('created_at', { ascending: false }).order('id', { ascending: false }), 'not_distributed').range(from, to), n);
       setSelectedPoolLeads(rows.map(row => row.id as string));
     } catch (error) {
       setErrorMsg(error instanceof Error ? error.message : 'Could not select clients.');
@@ -439,8 +449,8 @@ export default function ManagerDashboard({ userId }: Props) {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 anim-stagger">
         <KpiCard label="Clients Worked" value={workedClientCount} sub="Distinct team clients" />
         <KpiCard label="Team Members" value={myTeam.length} sub={t('{a} telesales · {b} sales', { a: telesalesTeam.length, b: salesTeam.length })} />
-        <KpiCard label="Received from Admin" value={receivedCount} sub="Waiting in your pool" />
-        <KpiCard label="Distributed" value={distributedCount} sub="Assigned to your team" />
+        <KpiCard label="Not distributed (with me)" value={receivedCount} sub="Waiting in your pool" />
+        <KpiCard label="Distributed (to my team)" value={distributedCount} sub="You gave them to your team" />
         <KpiCard label="Converted" value={converted} accent sub={t('{n}% rate', { n: teamLeadTotal > 0 ? Math.round(converted / teamLeadTotal * 100) : 0 })} />
         <KpiCard label="Deals Won" value={won} sub={t('{n} total meetings', { n: teamMeetingTotal })} />
         <KpiCard label="Attended meetings" value={attendedCount} sub="You + your team" />
@@ -527,7 +537,7 @@ export default function ManagerDashboard({ userId }: Props) {
           <Select value={leadPhone} onChange={setLeadPhone} options={PHONE_FILTER_OPTIONS} className="w-36" />
           <Select value={websiteFilter} onChange={setWebsiteFilter} options={WEBSITE_STATUS_FILTER_OPTIONS} className="w-44" />
           <Select value={websiteReasonFilter} onChange={setWebsiteReasonFilter} options={WEBSITE_REASON_FILTER_OPTIONS} className="w-52" />
-          <Select value={assignmentFilter} onChange={setAssignmentFilter} options={ASSIGNMENT_OPTIONS} className="w-52" />
+          <Select value={assignmentFilter} onChange={setAssignmentFilter} options={DISTRIBUTION_FILTER} className="w-52" />
           {hasFilters && <Button variant="ghost" size="sm" onClick={clearFilters}>{t('Clear filters')}</Button>}
           <Button variant="primary" size="sm" onClick={() => { setAddClientError(''); setAddClientOpen(true); }}>{t('+ Add Lead')}</Button>
           <SelectFirstN selectedCount={selectedPoolLeads.length} max={null} defaultValue="100" onSelect={selectFirstN} onClear={() => setSelectedPoolLeads([])} />
@@ -536,11 +546,11 @@ export default function ManagerDashboard({ userId }: Props) {
           <TableSkeleton />
         ) : allLeads.length === 0 ? (
           <p className="text-[#4a4a4a] text-sm py-4">
-            {hasFilters ? t('No clients match these filters.') : assignmentFilter === 'manager' ? t('All leads have been distributed to your team members.') : t('No clients yet.')}
+            {hasFilters ? t('No clients match these filters.') : assignmentFilter === 'not_distributed' ? t('All leads have been distributed to your team members.') : t('No clients yet.')}
           </p>
         ) : (
           <div>
-            <Table headers={['', 'No.', 'Code', 'Name', 'Phone', 'Company', 'Website', 'Website Status', 'Quantity', 'Status', '']}>
+            <Table headers={['', 'No.', 'Code', 'Name', 'Phone', 'Company', 'Website', 'Website Status', 'Quantity', 'Status', 'Distribution', '']}>
               {allLeads.map(l => (
                 <Tr key={l.id} onClick={() => setDetailLead(l)}>
                 <Td>
@@ -561,6 +571,7 @@ export default function ManagerDashboard({ userId }: Props) {
                 <Td><WebsiteStatusToggle status={l.websiteStatus} onToggle={nextStatus => toggleWebsiteStatus(l, nextStatus)} /></Td>
                 <Td><span className="font-mono text-xs text-[#a0a0a0]">{l.quantity ?? 0}</span></Td>
                 <Td><StatusBadge status={l.status} /></Td>
+                <Td><DistributionBadge lead={l} userId={userId} nameOf={nameOf} /></Td>
                 <Td>
                   <button
                     onClick={e => { e.stopPropagation(); openAssign([l.id]); }}
@@ -648,7 +659,7 @@ export default function ManagerDashboard({ userId }: Props) {
                 </button>
               )}
             </div>
-            {distributionTeam.length === 0 && <p className="text-sm text-[#6b6b6b]">{t('No active telesales in your team.')}</p>}
+            {distributionTeam.length === 0 && <p className="text-sm text-[#6b6b6b]">{t('No active team members to distribute to.')}</p>}
             <div className="max-h-64 space-y-2 overflow-y-auto">
               {distributionTeam.map(u => (
                 <label
@@ -710,3 +721,21 @@ export default function ManagerDashboard({ userId }: Props) {
 }
 
 const EMPTY_CLIENT = { name: '', phone: '', company: '', website: '', region: '' };
+
+/** Blue "Distributed · name" when the manager gave the client to a team member; lime "With me" when it is still his. */
+function DistributionBadge({ lead, userId, nameOf }: { lead: Lead; userId: string; nameOf: (id: string) => string }) {
+  const { t } = useI18n();
+  const distributedByMe = lead.assignedBy === userId && !!lead.assignedTo && lead.assignedTo !== userId;
+  if (distributedByMe) {
+    return (
+      <span className="whitespace-nowrap rounded border border-[#3b82f6]/30 bg-[#3b82f6]/15 px-2 py-0.5 text-xs text-[#60a5fa]">
+        {t('Distributed to')} · {nameOf(lead.assignedTo!)}
+      </span>
+    );
+  }
+  if (lead.assignedTo === userId) {
+    return <span className="whitespace-nowrap rounded border border-[#dfff03]/30 bg-[#dfff03]/10 px-2 py-0.5 text-xs text-[#dfff03]">{t('With me')}</span>;
+  }
+  // A team member's client that someone else assigned (e.g. the admin): show the owner without the "distributed" colour
+  return <span className="text-xs text-[#6b6b6b]">{lead.assignedTo ? nameOf(lead.assignedTo) : '—'}</span>;
+}

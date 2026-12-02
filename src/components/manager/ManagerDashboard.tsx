@@ -23,16 +23,6 @@ import ClientContact from '../shared/ClientContact';
 import { AttendanceControl, formatMeetingDate, MeetingWhatsAppButton } from '../shared/MeetingActions';
 import { usePermissions } from '../../hooks/usePermissions';
 
-/**
- * Distribution filter on the manager's clients:
- * not_distributed = still with me (assigned_to = me);
- * distributed = I gave them to someone in my team (assigned_by = me, assigned_to = someone else).
- */
-const DISTRIBUTION_FILTER = [
-  { value: '', label: 'All' },
-  { value: 'not_distributed', label: 'Not distributed (with me)' },
-  { value: 'distributed', label: 'Distributed (to my team)' },
-];
 const DISTRIBUTION_ROLES = ['telesales', 'sales', 'sales_telesales'];
 
 /** manager_distribution_counts() can arrive as an object or a one-row array. */
@@ -103,7 +93,6 @@ export default function ManagerDashboard({ userId }: Props) {
   const [leadPhone, setLeadPhone] = useState('');
   const [websiteFilter, setWebsiteFilter] = useState('');
   const [websiteReasonFilter, setWebsiteReasonFilter] = useState('');
-  const [assignmentFilter, setAssignmentFilter] = useState('not_distributed');
   const [leadsLoading, setLeadsLoading] = useState(true);
   const leadsRequest = useRef(0);
   const [detailLead, setDetailLead] = useState<Lead | null>(null);
@@ -182,10 +171,13 @@ export default function ManagerDashboard({ userId }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshVersion]);
 
-  /** Every list filter; `assignment` overrides the distribution filter ("Select first N" always uses 'not_distributed'). */
+  /**
+   * Every list filter. The table shows only the clients still with the manager (assigned_to = me):
+   * once he distributes one, it leaves this table and shows in "My Queue" (ManagerMyList) under the member's name.
+   */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const applyLeadFilters = (query: any, assignment = assignmentFilter) => {
-    let q = query;
+  const applyLeadFilters = (query: any) => {
+    let q = query.eq('assigned_to', userId);
     const s = debouncedSearch.replace(/[%,()]/g, ' ').trim();
     if (s) q = q.or(`name.ilike.%${s}%,phone.ilike.%${s}%,company.ilike.%${s}%`);
     if (leadStatus) q = q.eq('status', leadStatus);
@@ -197,8 +189,6 @@ export default function ManagerDashboard({ userId }: Props) {
     if (websiteFilter === 'working' || websiteFilter === 'not_working') q = q.eq('website_status', websiteFilter);
     if (websiteFilter === 'unchecked') q = q.not('website', 'is', null).is('website_checked_at', null).is('website_status', null);
     if (websiteReasonFilter) q = q.eq('website_check_category', websiteReasonFilter);
-    if (assignment === 'not_distributed') q = q.eq('assigned_to', userId);
-    else if (assignment === 'distributed') q = q.eq('assigned_by', userId).neq('assigned_to', userId).not('assigned_to', 'is', null);
     return q;
   };
 
@@ -208,7 +198,7 @@ export default function ManagerDashboard({ userId }: Props) {
     return () => clearTimeout(timer);
   }, [leadSearch]);
 
-  const filtersKey = [debouncedSearch, leadStatus, leadCountry, leadTypeFilter.join(','), typeMatchAll, leadQuality, leadPhone, websiteFilter, websiteReasonFilter, assignmentFilter].join('|');
+  const filtersKey = [debouncedSearch, leadStatus, leadCountry, leadTypeFilter.join(','), typeMatchAll, leadQuality, leadPhone, websiteFilter, websiteReasonFilter].join('|');
   useEffect(() => setLeadPage(0), [filtersKey]);
 
   // The leads table: filtered and paged on the server
@@ -409,7 +399,6 @@ export default function ManagerDashboard({ userId }: Props) {
     }
     setNewClient(EMPTY_CLIENT);
     setAddClientOpen(false);
-    setAssignmentFilter('not_distributed');
     setRefreshVersion(version => version + 1);
   };
 
@@ -418,7 +407,7 @@ export default function ManagerDashboard({ userId }: Props) {
     setErrorMsg('');
     try {
       const rows = await fetchAllPages((from, to) => applyLeadFilters(supabase.from('leads').select('id')
-        .order('created_at', { ascending: false }).order('id', { ascending: false }), 'not_distributed').range(from, to), n);
+        .order('created_at', { ascending: false }).order('id', { ascending: false })).range(from, to), n);
       setSelectedPoolLeads(rows.map(row => row.id as string));
     } catch (error) {
       setErrorMsg(error instanceof Error ? error.message : 'Could not select clients.');
@@ -537,7 +526,6 @@ export default function ManagerDashboard({ userId }: Props) {
           <Select value={leadPhone} onChange={setLeadPhone} options={PHONE_FILTER_OPTIONS} className="w-36" />
           <Select value={websiteFilter} onChange={setWebsiteFilter} options={WEBSITE_STATUS_FILTER_OPTIONS} className="w-44" />
           <Select value={websiteReasonFilter} onChange={setWebsiteReasonFilter} options={WEBSITE_REASON_FILTER_OPTIONS} className="w-52" />
-          <Select value={assignmentFilter} onChange={setAssignmentFilter} options={DISTRIBUTION_FILTER} className="w-52" />
           {hasFilters && <Button variant="ghost" size="sm" onClick={clearFilters}>{t('Clear filters')}</Button>}
           <Button variant="primary" size="sm" onClick={() => { setAddClientError(''); setAddClientOpen(true); }}>{t('+ Add Lead')}</Button>
           <SelectFirstN selectedCount={selectedPoolLeads.length} max={null} defaultValue="100" onSelect={selectFirstN} onClear={() => setSelectedPoolLeads([])} />
@@ -546,11 +534,11 @@ export default function ManagerDashboard({ userId }: Props) {
           <TableSkeleton />
         ) : allLeads.length === 0 ? (
           <p className="text-[#4a4a4a] text-sm py-4">
-            {hasFilters ? t('No clients match these filters.') : assignmentFilter === 'not_distributed' ? t('All leads have been distributed to your team members.') : t('No clients yet.')}
+            {hasFilters ? t('No clients match these filters.') : receivedCount === 0 ? t('All leads have been distributed to your team members.') : t('No clients yet.')}
           </p>
         ) : (
           <div>
-            <Table headers={['', 'No.', 'Code', 'Name', 'Phone', 'Company', 'Website', 'Website Status', 'Quantity', 'Status', 'Distribution', '']}>
+            <Table headers={['', 'No.', 'Code', 'Name', 'Phone', 'Company', 'Website', 'Website Status', 'Quantity', 'Status', '']}>
               {allLeads.map(l => (
                 <Tr key={l.id} onClick={() => setDetailLead(l)}>
                 <Td>
@@ -571,7 +559,6 @@ export default function ManagerDashboard({ userId }: Props) {
                 <Td><WebsiteStatusToggle status={l.websiteStatus} onToggle={nextStatus => toggleWebsiteStatus(l, nextStatus)} /></Td>
                 <Td><span className="font-mono text-xs text-[#a0a0a0]">{l.quantity ?? 0}</span></Td>
                 <Td><StatusBadge status={l.status} /></Td>
-                <Td><DistributionBadge lead={l} userId={userId} nameOf={nameOf} /></Td>
                 <Td>
                   <button
                     onClick={e => { e.stopPropagation(); openAssign([l.id]); }}
@@ -721,21 +708,3 @@ export default function ManagerDashboard({ userId }: Props) {
 }
 
 const EMPTY_CLIENT = { name: '', phone: '', company: '', website: '', region: '' };
-
-/** Blue "Distributed · name" when the manager gave the client to a team member; lime "With me" when it is still his. */
-function DistributionBadge({ lead, userId, nameOf }: { lead: Lead; userId: string; nameOf: (id: string) => string }) {
-  const { t } = useI18n();
-  const distributedByMe = lead.assignedBy === userId && !!lead.assignedTo && lead.assignedTo !== userId;
-  if (distributedByMe) {
-    return (
-      <span className="whitespace-nowrap rounded border border-[#3b82f6]/30 bg-[#3b82f6]/15 px-2 py-0.5 text-xs text-[#60a5fa]">
-        {t('Distributed to')} · {nameOf(lead.assignedTo!)}
-      </span>
-    );
-  }
-  if (lead.assignedTo === userId) {
-    return <span className="whitespace-nowrap rounded border border-[#dfff03]/30 bg-[#dfff03]/10 px-2 py-0.5 text-xs text-[#dfff03]">{t('With me')}</span>;
-  }
-  // A team member's client that someone else assigned (e.g. the admin): show the owner without the "distributed" colour
-  return <span className="text-xs text-[#6b6b6b]">{lead.assignedTo ? nameOf(lead.assignedTo) : '—'}</span>;
-}

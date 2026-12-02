@@ -72,6 +72,7 @@ export interface Lead {
   dataQuality?: LeadDataQuality;
   status: LeadStatus;
   assignedTo?: string; // user id (telesales or manager)
+  assignedBy?: string; // user id of whoever made the last assignment (leads.assigned_by)
   importBatch?: string;
   notes?: string;
   callbackDate?: string;

@@ -40,7 +40,7 @@ const positiveInt = (value: string) => {
 
 /**
  * Spreads leads evenly over the picked recipients (telesales, managers or admins). The database picks the leads (030):
- * admin = unassigned leads to any active telesales, manager = leads assigned to the manager, to their team.
+ * admin and manager both take the fully unassigned leads (assigned_to is null); a manager only to their own team.
  * count_unassigned_leads previews, distribute_unassigned_leads moves them; the country filter is leads.region.
  */
 export default function DistributeLeadsModal({ open, onClose, agents, onDone, managerPool = false }: {

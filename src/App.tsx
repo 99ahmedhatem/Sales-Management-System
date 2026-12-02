@@ -41,6 +41,8 @@ const ManagerDashboard = lazy(
   () => import("./components/manager/ManagerDashboard"),
 )
 
+const ManagerMyList = lazy(() => import("./components/manager/ManagerMyList"))
+
 const TelesalesDashboard = lazy(
   () => import("./components/telesales/TelesalesDashboard"),
 )
@@ -312,8 +314,12 @@ export default function App() {
             <ContractsModule userId={session.userId} role="sales" />
           )}
           {session.role === "sales" && page === "packages" && <PackagesList />}
-          {(session.role === "admin" || session.role === "manager") && page === "myqueue" && (
-            <TelesalesDashboard userId={session.userId} role={session.role} />
+          {session.role === "admin" && page === "myqueue" && (
+            <TelesalesDashboard userId={session.userId} role="admin" />
+          )}
+          {/* Manager "My Queue": clients he distributed (with the member's name) + his own working queue */}
+          {session.role === "manager" && (page === "myqueue" || page === "queue") && (
+            <ManagerMyList userId={session.userId} />
           )}
           {(session.role === "admin" || session.role === "manager" || session.role === "telesales") && page === "mymeetings" && (
             <SalesDashboard userId={session.userId} role={session.role} />

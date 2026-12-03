@@ -32,7 +32,7 @@ import { BulkLeadTypesModal, LeadTypeBadges, LeadTypeChecklist, LeadTypeFilter, 
 
 const HISTORY_FILTER_OPTIONS = [
   { value: '', label: 'All clients' },
-  { value: 'previous', label: 'Previously distributed' },
+  { value: 'previous', label: 'Was distributed' },
   { value: 'fresh', label: 'Brand new' },
 ];
 
@@ -247,8 +247,8 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
     if (websiteFilter === 'working' || websiteFilter === 'not_working') q = q.eq('website_status', websiteFilter);
     if (websiteFilter === 'unchecked') q = q.not('website', 'is', null).is('website_checked_at', null).is('website_status', null);
     if (websiteReasonFilter) q = q.eq('website_check_category', websiteReasonFilter);
-    // 066: was_distributed = the lead came back after its telesales was deleted
-    if (historyFilter === 'previous') q = q.is('was_distributed', true);
+    // 066: was_distributed = the lead came back after its employee was deleted; unassigned = it is back in the regular list
+    if (historyFilter === 'previous') q = q.is('was_distributed', true).is('assigned_to', null);
     if (historyFilter === 'fresh') q = q.not('was_distributed', 'is', true);
     return q;
   }
@@ -859,16 +859,6 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
                         🏷 {lead.tag}
                       </button>
                     )}
-                    {lead.wasDistributed && (
-                      <span
-                        className="ms-2 inline-flex items-center rounded bg-orange-500/10 px-1.5 py-0.5 text-[10px] font-medium text-orange-300"
-                        title={lead.releasedAt
-                          ? t('Returned to the list on {date}', { date: new Date(lead.releasedAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) })
-                          : t('Previously distributed')}
-                      >
-                        {t('Previously distributed')}
-                      </span>
-                    )}
                   </Td>
                   <Td>
                     <ContactedToggle
@@ -887,7 +877,20 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
                   </Td>
                   <Td><LeadTypeBadges codes={lead.leadTypes} types={leadTypes} /></Td>
                   <Td><span className="text-[#a0a0a0] text-xs">{t(lead.dataQuality ?? 'normal')}</span></Td>
-                  <Td><StatusBadge status={lead.status} /></Td>
+                  <Td>
+                    <StatusBadge status={lead.status} />
+                    {/* 066: history only — the client came back to the list after their employee was deleted, and is free to distribute again */}
+                    {lead.wasDistributed && !lead.assignedTo && (
+                      <span
+                        className="ms-2 inline-flex items-center rounded border border-[#a0a0a0]/25 bg-[#a0a0a0]/10 px-2 py-0.5 text-[11px] text-[#a0a0a0]"
+                        title={lead.releasedAt
+                          ? t('Returned to the list on {date}', { date: new Date(lead.releasedAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) })
+                          : t('Was distributed')}
+                      >
+                        {t('Was distributed')}
+                      </span>
+                    )}
+                  </Td>
                   <Td>
                     {assignedUser ? (
                       <span className="text-[#a0a0a0] text-xs">{assignedUser.fullName}</span>

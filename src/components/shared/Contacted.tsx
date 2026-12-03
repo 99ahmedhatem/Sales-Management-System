@@ -13,13 +13,15 @@ export function ContactedToggle({ on, onToggle, byName }: { on: boolean; onToggl
         title={on ? t('Contacted — click to remove the mark') : t('Mark as contacted')}
         onClick={e => { e.stopPropagation(); onToggle(); }}
         className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 text-xs transition-colors ${
-          on ? 'border-[#64dc78]/50 bg-[#64dc78]/10 text-[#64dc78]' : 'border-[#2a2a2a] text-[#6b6b6b] hover:border-[#4a4a4a] hover:text-white'
+          on
+            ? 'border-[#64dc78]/50 bg-[#64dc78]/10 text-[#64dc78]'
+            : 'contact-pulse border-[#2a2a2a] text-[#6b6b6b] hover:border-[#4a4a4a] hover:text-white'
         }`}
       >
         <span aria-hidden="true" className={`flex h-3.5 w-3.5 items-center justify-center rounded-sm border ${on ? 'border-[#64dc78] bg-[#64dc78] text-black' : 'border-[#4a4a4a]'}`}>
           {on ? '✓' : ''}
         </span>
-        {on ? t('I contacted') : t('Not contacted yet')}
+        {t('Contact made')}
       </button>
       {byName && <span className="text-[10px] text-[#6b6b6b]" dir="auto">{t('by {name}', { name: byName })}</span>}
     </div>

@@ -1,5 +1,5 @@
 import { TableSkeleton } from '../shared/motion';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../../supabaseClient';
 import { generateCode, Lead, User } from '../../data/mockData';
 import { normalizeWebsite } from '../../lib/websiteKey';
@@ -10,6 +10,7 @@ import { EditablePhoneCell, WebsiteStatusToggle } from '../shared/LeadRowControl
 import { SelectFirstN, fetchAllPages } from '../shared/LeadSelection';
 import { QUALITY_FILTER_OPTIONS, REGION_OPTIONS } from '../shared/DistributeLeadsModal';
 import { PHONE_FILTER_OPTIONS, STATUS_FILTER_OPTIONS } from '../shared/leadFilterOptions';
+import { distributionBuckets } from '../shared/distributionFilter';
 import { LeadTypeFilter, applyLeadTypeFilter, useLeadTypes } from '../shared/LeadTypes';
 import { WEBSITE_REASON_FILTER_OPTIONS, WEBSITE_STATUS_FILTER_OPTIONS } from '../shared/WebsiteChecks';
 import ManagerAutoDistribute, { resultSummary } from './ManagerAutoDistribute';
@@ -93,6 +94,8 @@ export default function ManagerDashboard({ userId }: Props) {
   const [leadPhone, setLeadPhone] = useState('');
   const [websiteFilter, setWebsiteFilter] = useState('');
   const [websiteReasonFilter, setWebsiteReasonFilter] = useState('');
+  // Distribution: '' = still with me (the default) · team · a role in my team · user:<id>
+  const [distribution, setDistribution] = useState('');
   const [leadsLoading, setLeadsLoading] = useState(true);
   const leadsRequest = useRef(0);
   const [detailLead, setDetailLead] = useState<Lead | null>(null);
@@ -171,13 +174,37 @@ export default function ManagerDashboard({ userId }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshVersion]);
 
+  /** Active members of my own team — the only people my clients can be with, besides me. */
+  const activeTeam = useMemo(() => myTeam.filter(u => u.status === 'active'), [myTeam]);
+
+  const distributionOptions = useMemo(() => [
+    { value: '', label: 'With me' },
+    { value: 'team', label: 'Distributed to my team' },
+    { value: 'sales', label: 'Distributed to sales' },
+    { value: 'telesales', label: 'Distributed to telesales' },
+    ...activeTeam
+      .slice()
+      .sort((a, b) => a.fullName.localeCompare(b.fullName, 'ar'))
+      .map(u => ({ value: `user:${u.id}`, label: u.fullName, group: 'One user' })),
+  ], [activeTeam]);
+
+  /** Whose clients the table shows. A role with nobody in it returns zero rows, never every row. */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const applyDistribution = (query: any) => {
+    if (!distribution) return query.eq('assigned_to', userId);
+    if (distribution.startsWith('user:')) return query.eq('assigned_to', distribution.slice(5));
+    const ids = distribution === 'team' ? activeTeam.map(u => u.id) : distributionBuckets(activeTeam)[distribution] ?? [];
+    return ids.length ? query.in('assigned_to', ids) : query.eq('id', '00000000-0000-0000-0000-000000000000');
+  };
+
   /**
-   * Every list filter. The table shows only the clients still with the manager (assigned_to = me):
+   * Every list filter. By default the table shows only the clients still with the manager (assigned_to = me):
    * once he distributes one, it leaves this table and shows in "My Queue" (ManagerMyList) under the member's name.
+   * The distribution filter brings a team member's (or a role's) clients into this table instead.
    */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const applyLeadFilters = (query: any) => {
-    let q = query.eq('assigned_to', userId);
+    let q = applyDistribution(query);
     const s = debouncedSearch.replace(/[%,()]/g, ' ').trim();
     if (s) q = q.or(`name.ilike.%${s}%,phone.ilike.%${s}%,company.ilike.%${s}%`);
     if (leadStatus) q = q.eq('status', leadStatus);
@@ -198,7 +225,7 @@ export default function ManagerDashboard({ userId }: Props) {
     return () => clearTimeout(timer);
   }, [leadSearch]);
 
-  const filtersKey = [debouncedSearch, leadStatus, leadCountry, leadTypeFilter.join(','), typeMatchAll, leadQuality, leadPhone, websiteFilter, websiteReasonFilter].join('|');
+  const filtersKey = [debouncedSearch, leadStatus, leadCountry, leadTypeFilter.join(','), typeMatchAll, leadQuality, leadPhone, websiteFilter, websiteReasonFilter, distribution].join('|');
   useEffect(() => setLeadPage(0), [filtersKey]);
 
   // The leads table: filtered and paged on the server
@@ -366,9 +393,9 @@ export default function ManagerDashboard({ userId }: Props) {
     const pageIds = new Set(allLeads.map(lead => lead.id));
     setSelectedPoolLeads(prev => allPoolSelected ? prev.filter(id => !pageIds.has(id)) : [...new Set([...prev, ...pageIds])]);
   };
-  const hasFilters = Boolean(leadSearch.trim() || leadStatus || leadCountry || leadTypeFilter.length || leadQuality || leadPhone || websiteFilter || websiteReasonFilter);
+  const hasFilters = Boolean(leadSearch.trim() || leadStatus || leadCountry || leadTypeFilter.length || leadQuality || leadPhone || websiteFilter || websiteReasonFilter || distribution);
   const clearFilters = () => {
-    setLeadSearch(''); setLeadStatus(''); setLeadCountry(''); setLeadTypeFilter([]); setLeadQuality(''); setLeadPhone(''); setWebsiteFilter(''); setWebsiteReasonFilter('');
+    setLeadSearch(''); setLeadStatus(''); setLeadCountry(''); setLeadTypeFilter([]); setLeadQuality(''); setLeadPhone(''); setWebsiteFilter(''); setWebsiteReasonFilter(''); setDistribution('');
   };
 
   /** Manager adds a client himself: it is assigned to him, so he can work it or distribute it to his team. */
@@ -526,6 +553,7 @@ export default function ManagerDashboard({ userId }: Props) {
           <Select value={leadPhone} onChange={setLeadPhone} options={PHONE_FILTER_OPTIONS} className="w-36" />
           <Select value={websiteFilter} onChange={setWebsiteFilter} options={WEBSITE_STATUS_FILTER_OPTIONS} className="w-44" />
           <Select value={websiteReasonFilter} onChange={setWebsiteReasonFilter} options={WEBSITE_REASON_FILTER_OPTIONS} className="w-52" />
+          <Select value={distribution} onChange={setDistribution} options={distributionOptions} className="w-52" />
           {hasFilters && <Button variant="ghost" size="sm" onClick={clearFilters}>{t('Clear filters')}</Button>}
           <Button variant="primary" size="sm" onClick={() => { setAddClientError(''); setAddClientOpen(true); }}>{t('+ Add Lead')}</Button>
           <SelectFirstN selectedCount={selectedPoolLeads.length} max={null} defaultValue="100" onSelect={selectFirstN} onClear={() => setSelectedPoolLeads([])} />
@@ -538,7 +566,7 @@ export default function ManagerDashboard({ userId }: Props) {
           </p>
         ) : (
           <div>
-            <Table headers={['', 'No.', 'Code', 'Name', 'Phone', 'Company', 'Website', 'Website Status', 'Quantity', 'Status', '']}>
+            <Table headers={['', 'No.', 'Code', 'Name', 'Phone', 'Company', 'Website', 'Website Status', 'Quantity', 'Status', 'Assigned To', '']}>
               {allLeads.map(l => (
                 <Tr key={l.id} onClick={() => setDetailLead(l)}>
                 <Td>
@@ -559,6 +587,16 @@ export default function ManagerDashboard({ userId }: Props) {
                 <Td><WebsiteStatusToggle status={l.websiteStatus} onToggle={nextStatus => toggleWebsiteStatus(l, nextStatus)} /></Td>
                 <Td><span className="font-mono text-xs text-[#a0a0a0]">{l.quantity ?? 0}</span></Td>
                 <Td><StatusBadge status={l.status} /></Td>
+                <Td>
+                  {l.assignedTo && l.assignedTo !== userId ? (
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="text-[#a0a0a0] text-xs" dir="auto">{nameOf(l.assignedTo)}</span>
+                      <RoleBadge role={users.find(u => u.id === l.assignedTo)?.role} />
+                    </span>
+                  ) : (
+                    <span className="text-[#6b6b6b] text-xs">{t('With me')}</span>
+                  )}
+                </Td>
                 <Td>
                   <button
                     onClick={e => { e.stopPropagation(); openAssign([l.id]); }}

@@ -28,6 +28,7 @@ import WebsiteChecks, { WEBSITE_REASON_FILTER_OPTIONS, WEBSITE_STATUS_FILTER_OPT
 import WhatsAppButton from '../shared/WhatsAppButton';
 import { usePermissions } from '../../hooks/usePermissions';
 import { PHONE_FILTER_OPTIONS, STATUS_FILTER_OPTIONS as STATUS_OPTIONS } from '../shared/leadFilterOptions';
+import { applyDistributionFilter, distributionOptionsWithUsers } from '../shared/distributionFilter';
 import { BulkLeadTypesModal, LeadTypeBadges, LeadTypeChecklist, LeadTypeFilter, LeadTypesManagerModal, applyLeadTypeFilter, useLeadTypeLabel, useLeadTypes } from '../shared/LeadTypes';
 
 const HISTORY_FILTER_OPTIONS = [
@@ -255,7 +256,7 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
 
   /** Every list filter (search, status, …, assignment). Shared by the list, the Excel export and "Select first N". */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  function applyListFilters(query: any, managerIds: string[]) {
+  function applyListFilters(query: any, filterUsers: User[]) {
     let q = query;
     const s = debouncedSearch.replace(/[%,()]/g, ' ').trim();
     if (s) q = q.or(`name.ilike.%${s}%,phone.ilike.%${s}%,company.ilike.%${s}%`);
@@ -270,8 +271,7 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
     if (contactFilter === 'no') q = q.is('contacted_at', null);
     if (qualityFilter) q = q.eq('data_quality', qualityFilter);
     q = applyWebsiteFilters(q);
-    if (assignmentFilter === 'manager') q = managerIds.length ? q.in('assigned_to', managerIds) : q.eq('id', '00000000-0000-0000-0000-000000000000');
-    if (assignmentFilter === 'unassigned') q = q.is('assigned_to', null);
+    q = applyDistributionFilter(q, assignmentFilter, filterUsers);
     return q;
   }
 
@@ -282,7 +282,6 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
 
     const { data: userRows, error: usersError } = await supabase.from('users').select('*');
     const loadedUsers = (userRows ?? []).map(mapUser);
-    const managerIds = loadedUsers.filter(user => user.role === 'manager').map(user => user.id);
 
     const q = debouncedSearch.replace(/[%,()]/g, ' ').trim();
     const otherFilters = Boolean(q || statusFilter || regionFilter || phoneFilter || typeFilter.length || qualityFilter || websiteFilter || websiteReasonFilter || historyFilter || tagFilter || contactFilter);
@@ -294,7 +293,7 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
       .select('*', countFromRpc ? undefined : { count: 'exact' })
       .order('created_at', { ascending: false })
       .order('id', { ascending: false }) // stable order so pages never overlap
-      .range(nextPage * pageSize, (nextPage + 1) * pageSize - 1), managerIds);
+      .range(nextPage * pageSize, (nextPage + 1) * pageSize - 1), loadedUsers);
 
     const [leadsRes, countsRes] = await Promise.all([
       leadsQuery as PromiseLike<{ data: any[] | null; error: { message: string } | null; count: number | null }>,
@@ -337,6 +336,9 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
 
   // Live updates: when anyone changes a lead or a user, this page refreshes by itself
   useRealtimeRefresh(['leads', 'users'], () => loadData(page, true));
+
+  // Distribution filter: the role buckets, then every active user by name
+  const distributionOptions = useMemo(() => distributionOptionsWithUsers(users), [users]);
 
   // Recipients: telesales, managers and admins (they work their own queue too)
   const { contacted: myContacts, toggle: toggleContact } = useMyContacts(myId, leads.map(l => l.id));
@@ -450,7 +452,7 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
   /** Current filters, newest first — same conditions as the list. */
   const filteredLeadsQuery = (columns: string) => applyListFilters(
     supabase.from('leads').select(columns).order('created_at', { ascending: false }).order('id', { ascending: false }),
-    users.filter(user => user.role === 'manager').map(user => user.id),
+    users,
   );
 
   /** "Select first N": ids of the first n clients of the current filters. */
@@ -797,7 +799,7 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
         <Select value={phoneFilter} onChange={setPhoneFilter} options={PHONE_FILTER_OPTIONS} className="w-36" />
         <Select value={websiteFilter} onChange={setWebsiteFilter} options={WEBSITE_STATUS_FILTER_OPTIONS} className="w-44" />
         <Select value={websiteReasonFilter} onChange={setWebsiteReasonFilter} options={WEBSITE_REASON_FILTER_OPTIONS} className="w-52" />
-        <Select value={assignmentFilter} onChange={setAssignmentFilter} options={[{ value: '', label: 'All Assignments' }, { value: 'manager', label: 'Distributed to a manager' }, { value: 'unassigned', label: 'Not distributed' }]} className="w-48" />
+        <Select value={assignmentFilter} onChange={setAssignmentFilter} options={distributionOptions} className="w-52" />
         <Select value={historyFilter} onChange={setHistoryFilter} options={HISTORY_FILTER_OPTIONS} className="w-44" />
         {can('leads.export') && (
           <Button variant="secondary" size="sm" disabled={exporting} onClick={exportLeads}>
@@ -893,7 +895,10 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
                   </Td>
                   <Td>
                     {assignedUser ? (
-                      <span className="text-[#a0a0a0] text-xs">{assignedUser.fullName}</span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="text-[#a0a0a0] text-xs" dir="auto">{assignedUser.fullName}</span>
+                        <RoleBadge role={assignedUser.role} />
+                      </span>
                     ) : (
                       <span className="text-[#4a4a4a] text-xs italic">{t('Unassigned')}</span>
                     )}

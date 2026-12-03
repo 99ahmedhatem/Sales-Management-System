@@ -160,17 +160,28 @@ export function Select({
 }: {
   value: string;
   onChange: (v: string) => void;
-  options: { value: string; label: string }[];
+  /** group = the <optgroup> heading this option belongs to; options of one group must sit together. */
+  options: { value: string; label: string; group?: string }[];
   className?: string;
 }) {
   const { t } = useI18n();
+  // Options in a row with the same group become one <optgroup>; options without a group stay on their own.
+  const groups: { name?: string; items: typeof options }[] = [];
+  for (const option of options) {
+    const last = groups[groups.length - 1];
+    if (last && last.name === option.group) last.items.push(option);
+    else groups.push({ name: option.group, items: [option] });
+  }
+  const renderOption = (o: typeof options[number]) => <option key={o.value} value={o.value}>{t(o.label)}</option>;
   return (
     <select
       value={value}
       onChange={e => onChange(e.target.value)}
       className={`bg-[#1a1a1a] border border-[#2a2a2a] rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-[#dfff03]/60 transition-colors ${className}`}
     >
-      {options.map(o => <option key={o.value} value={o.value}>{t(o.label)}</option>)}
+      {groups.map((g, i) => g.name
+        ? <optgroup key={`g${i}`} label={t(g.name)}>{g.items.map(renderOption)}</optgroup>
+        : g.items.map(renderOption))}
     </select>
   );
 }

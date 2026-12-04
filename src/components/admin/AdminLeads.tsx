@@ -10,7 +10,7 @@ import { toast } from '../shared/toast';
 import { useMyContacts } from '../../hooks/useMyContacts';
 import { CONTACT_FILTER_OPTIONS, ContactedToggle } from '../shared/Contacted';
 import { usePersistentState } from '../../hooks/usePersistentState';
-import { EditablePhoneCell, WebsiteStatusToggle } from '../shared/LeadRowControls';
+import { EditablePhoneCell, LeadEmail, WebsiteStatusToggle } from '../shared/LeadRowControls';
 import { exportRowsToExcel } from '../shared/exportExcel';
 import { SelectFirstN, fetchAllPages, fetchLeadsByIds } from '../shared/LeadSelection';
 import DistributeLeadsModal, { QUALITY_FILTER_OPTIONS, REGION_OPTIONS } from '../shared/DistributeLeadsModal';
@@ -27,7 +27,8 @@ import { useLeadCard } from '../shared/AppOverlays';
 import WebsiteChecks, { WEBSITE_REASON_FILTER_OPTIONS, WEBSITE_STATUS_FILTER_OPTIONS, websiteCategoryLabel } from '../shared/WebsiteChecks';
 import WhatsAppButton from '../shared/WhatsAppButton';
 import { usePermissions } from '../../hooks/usePermissions';
-import { PHONE_FILTER_OPTIONS, STATUS_FILTER_OPTIONS as STATUS_OPTIONS } from '../shared/leadFilterOptions';
+import { EMAIL_FILTER_OPTIONS, PHONE_FILTER_OPTIONS, SEGMENT_FILTER_OPTIONS, STATUS_FILTER_OPTIONS as STATUS_OPTIONS } from '../shared/leadFilterOptions';
+import { applyDistributionFilter, distributionOptionsWithUsers } from '../shared/distributionFilter';
 import { BulkLeadTypesModal, LeadTypeBadges, LeadTypeChecklist, LeadTypeFilter, LeadTypesManagerModal, applyLeadTypeFilter, useLeadTypeLabel, useLeadTypes } from '../shared/LeadTypes';
 
 const HISTORY_FILTER_OPTIONS = [
@@ -91,6 +92,10 @@ function mapLead(row: any): Lead {
     isSallaStore: row.is_salla_store ?? false,
     leadTypes: Array.isArray(row.lead_types) ? row.lead_types : [],
     tag: row.tag ?? undefined,
+    email: row.email ?? undefined,
+    emailSource: row.email_source ?? undefined,
+    emailEnrichNote: row.email_enrich_note ?? undefined,
+    isB2b: row.is_b2b ?? undefined,
     contactedAt: row.contacted_at ?? undefined,
     contactedBy: row.contacted_by ?? undefined,
     wasDistributed: row.was_distributed ?? false,
@@ -146,6 +151,10 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
   const [websiteFilter, setWebsiteFilter] = usePersistentState('leads.website', '');
   const [websiteReasonFilter, setWebsiteReasonFilter] = usePersistentState('leads.websiteReason', '');
   const [historyFilter, setHistoryFilter] = usePersistentState('leads.history', '');
+  // 071: '' | 'has' | 'business' | 'missing' — the email found on the client's site
+  const [emailFilter, setEmailFilter] = usePersistentState('leads.email', '');
+  // 071: '' | 'b2b' | 'b2c'
+  const [segmentFilter, setSegmentFilter] = usePersistentState('leads.segment', '');
   // Tag (064): set in Lead discovery; '__none__' = clients without a tag
   const [tagFilter, setTagFilter] = usePersistentState('leads.tag', '');
   // "تواصلت" (070): '' | 'yes' | 'no' — contacted by anyone
@@ -158,7 +167,7 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
         .map(r => ({ value: r.tag, label: `${r.tag} (${r.leads})` })));
     });
   }, []);
-  const hasFilters = !!(search.trim() || statusFilter || regionFilter || phoneFilter || typeFilter.length || qualityFilter || assignmentFilter || websiteFilter || websiteReasonFilter || historyFilter || tagFilter || contactFilter);
+  const hasFilters = !!(search.trim() || statusFilter || regionFilter || phoneFilter || typeFilter.length || qualityFilter || assignmentFilter || websiteFilter || websiteReasonFilter || historyFilter || tagFilter || contactFilter || emailFilter || segmentFilter);
   const clearFilters = () => {
     setSearch(''); setStatusFilter(''); setRegionFilter(''); setPhoneFilter(''); setTypeFilter([]);
     setQualityFilter(''); setAssignmentFilter(''); setWebsiteFilter(''); setWebsiteReasonFilter(''); setHistoryFilter(''); setTagFilter(''); setContactFilter('');
@@ -255,7 +264,7 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
 
   /** Every list filter (search, status, …, assignment). Shared by the list, the Excel export and "Select first N". */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  function applyListFilters(query: any, managerIds: string[]) {
+  function applyListFilters(query: any, filterUsers: User[]) {
     let q = query;
     const s = debouncedSearch.replace(/[%,()]/g, ' ').trim();
     if (s) q = q.or(`name.ilike.%${s}%,phone.ilike.%${s}%,company.ilike.%${s}%`);
@@ -268,10 +277,14 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
     else if (tagFilter) q = q.eq('tag', tagFilter);
     if (contactFilter === 'yes') q = q.not('contacted_at', 'is', null);
     if (contactFilter === 'no') q = q.is('contacted_at', null);
+    if (emailFilter === 'has') q = q.not('email', 'is', null);
+    if (emailFilter === 'missing') q = q.is('email', null);
+    if (emailFilter === 'business') q = q.not('email', 'is', null).eq('email_enrich_note', 'found');
+    if (segmentFilter === 'b2b') q = q.eq('is_b2b', true);
+    if (segmentFilter === 'b2c') q = q.eq('is_b2b', false);
     if (qualityFilter) q = q.eq('data_quality', qualityFilter);
     q = applyWebsiteFilters(q);
-    if (assignmentFilter === 'manager') q = managerIds.length ? q.in('assigned_to', managerIds) : q.eq('id', '00000000-0000-0000-0000-000000000000');
-    if (assignmentFilter === 'unassigned') q = q.is('assigned_to', null);
+    q = applyDistributionFilter(q, assignmentFilter, filterUsers);
     return q;
   }
 
@@ -282,10 +295,9 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
 
     const { data: userRows, error: usersError } = await supabase.from('users').select('*');
     const loadedUsers = (userRows ?? []).map(mapUser);
-    const managerIds = loadedUsers.filter(user => user.role === 'manager').map(user => user.id);
 
     const q = debouncedSearch.replace(/[%,()]/g, ' ').trim();
-    const otherFilters = Boolean(q || statusFilter || regionFilter || phoneFilter || typeFilter.length || qualityFilter || websiteFilter || websiteReasonFilter || historyFilter || tagFilter || contactFilter);
+    const otherFilters = Boolean(q || statusFilter || regionFilter || phoneFilter || typeFilter.length || qualityFilter || websiteFilter || websiteReasonFilter || historyFilter || tagFilter || contactFilter || emailFilter || segmentFilter);
     // With no filters (or only "Not distributed") the total comes from get_leads_counts, so skip the slow count.
     const countFromRpc = !otherFilters && (assignmentFilter === '' || assignmentFilter === 'unassigned');
 
@@ -294,7 +306,7 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
       .select('*', countFromRpc ? undefined : { count: 'exact' })
       .order('created_at', { ascending: false })
       .order('id', { ascending: false }) // stable order so pages never overlap
-      .range(nextPage * pageSize, (nextPage + 1) * pageSize - 1), managerIds);
+      .range(nextPage * pageSize, (nextPage + 1) * pageSize - 1), loadedUsers);
 
     const [leadsRes, countsRes] = await Promise.all([
       leadsQuery as PromiseLike<{ data: any[] | null; error: { message: string } | null; count: number | null }>,
@@ -333,10 +345,13 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
   useEffect(() => {
     loadData(0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [debouncedSearch, statusFilter, regionFilter, phoneFilter, typeFilter.join(','), typeMatchAll, qualityFilter, assignmentFilter, websiteFilter, websiteReasonFilter, historyFilter, tagFilter, contactFilter]);
+  }, [debouncedSearch, statusFilter, regionFilter, phoneFilter, typeFilter.join(','), typeMatchAll, qualityFilter, assignmentFilter, websiteFilter, websiteReasonFilter, historyFilter, tagFilter, contactFilter, emailFilter, segmentFilter]);
 
   // Live updates: when anyone changes a lead or a user, this page refreshes by itself
   useRealtimeRefresh(['leads', 'users'], () => loadData(page, true));
+
+  // Distribution filter: the role buckets, then every active user by name
+  const distributionOptions = useMemo(() => distributionOptionsWithUsers(users), [users]);
 
   // Recipients: telesales, managers and admins (they work their own queue too)
   const { contacted: myContacts, toggle: toggleContact } = useMyContacts(myId, leads.map(l => l.id));
@@ -450,7 +465,7 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
   /** Current filters, newest first — same conditions as the list. */
   const filteredLeadsQuery = (columns: string) => applyListFilters(
     supabase.from('leads').select(columns).order('created_at', { ascending: false }).order('id', { ascending: false }),
-    users.filter(user => user.role === 'manager').map(user => user.id),
+    users,
   );
 
   /** "Select first N": ids of the first n clients of the current filters. */
@@ -477,6 +492,7 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
         CODE: row.client_code,
         NAME: row.name,
         PHONE: row.phone ?? '',
+        EMAIL: row.email ?? '',
         WEBSITE: row.website ?? '',
         TYPES: (Array.isArray(row.lead_types) ? row.lead_types as string[] : []).map(typeLabel).join('، '),
         SALLA: row.is_salla_store ? 'Yes' : 'No',
@@ -797,8 +813,10 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
         <Select value={phoneFilter} onChange={setPhoneFilter} options={PHONE_FILTER_OPTIONS} className="w-36" />
         <Select value={websiteFilter} onChange={setWebsiteFilter} options={WEBSITE_STATUS_FILTER_OPTIONS} className="w-44" />
         <Select value={websiteReasonFilter} onChange={setWebsiteReasonFilter} options={WEBSITE_REASON_FILTER_OPTIONS} className="w-52" />
-        <Select value={assignmentFilter} onChange={setAssignmentFilter} options={[{ value: '', label: 'All Assignments' }, { value: 'manager', label: 'Distributed to a manager' }, { value: 'unassigned', label: 'Not distributed' }]} className="w-48" />
+        <Select value={assignmentFilter} onChange={setAssignmentFilter} options={distributionOptions} className="w-52" />
         <Select value={historyFilter} onChange={setHistoryFilter} options={HISTORY_FILTER_OPTIONS} className="w-44" />
+        <Select value={emailFilter} onChange={setEmailFilter} options={EMAIL_FILTER_OPTIONS} className="w-44" />
+        <Select value={segmentFilter} onChange={setSegmentFilter} options={SEGMENT_FILTER_OPTIONS} className="w-40" />
         {can('leads.export') && (
           <Button variant="secondary" size="sm" disabled={exporting} onClick={exportLeads}>
             {exporting ? t('Exporting...') : selected.length > 0 ? t('Export selected ({n})', { n: selected.length }) : t('Export Excel')}
@@ -823,7 +841,7 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
       {/* Table */}
       <div className={loading ? 'opacity-60 pointer-events-none transition-opacity' : 'transition-opacity'}>
         <Card>
-          <Table headers={['', 'Code', 'Name', 'Contacted', 'Phone', 'Website', 'Website Status', 'Type', 'Quality', 'Status', 'Assigned To', 'Updated', '']}>
+          <Table headers={['', 'Code', 'Name', 'Contacted', 'Phone', 'Email', 'Website', 'Website Status', 'Type', 'Quality', 'Status', 'Assigned To', 'Updated', '']}>
             <tr className="border-b border-[#262626]">
               <td className="py-3 px-4">
                 <input
@@ -868,6 +886,7 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
                     />
                   </Td>
                   <Td><EditablePhoneCell phone={lead.phone} onSave={phone => saveInlinePhone(lead, phone)} /></Td>
+                  <Td><LeadEmail email={lead.email} note={lead.emailEnrichNote} /></Td>
                   <Td><WebsiteLink url={lead.website} className="text-[#a0a0a0] text-xs truncate max-w-40 inline-block" /></Td>
                   <Td>
                     <WebsiteStatusToggle status={lead.websiteStatus} onToggle={nextStatus => toggleWebsiteStatus(lead, nextStatus)} />
@@ -893,7 +912,10 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
                   </Td>
                   <Td>
                     {assignedUser ? (
-                      <span className="text-[#a0a0a0] text-xs">{assignedUser.fullName}</span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="text-[#a0a0a0] text-xs" dir="auto">{assignedUser.fullName}</span>
+                        <RoleBadge role={assignedUser.role} />
+                      </span>
                     ) : (
                       <span className="text-[#4a4a4a] text-xs italic">{t('Unassigned')}</span>
                     )}

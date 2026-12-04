@@ -63,6 +63,13 @@ export interface Lead {
   leadTypes?: string[];
   /** Tag (064): where this client came from, e.g. a discovery search. */
   tag?: string;
+  /** 071: contact email taken from the client's website, and how good it is */
+  email?: string;
+  emailSource?: 'manual' | 'auto_scraped';
+  /** found · found_personal (gmail and the like) · no_email_on_site · site_unreachable · email_in_use */
+  emailEnrichNote?: string;
+  /** 071: true for companies (contracting, law, factories, supply, software, agencies…), false for shops */
+  isB2b?: boolean;
   /** 070: latest "تواصلت" mark on the client, and who made it */
   contactedAt?: string;
   contactedBy?: string;

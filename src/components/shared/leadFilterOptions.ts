@@ -17,3 +17,18 @@ export const PHONE_FILTER_OPTIONS = [
   { value: 'has', label: 'Has phone' },
   { value: 'missing', label: 'No phone' },
 ];
+
+// 071: the email found on the client's website. "business" = a company address, not gmail and the like.
+export const EMAIL_FILTER_OPTIONS = [
+  { value: '', label: 'All emails' },
+  { value: 'has', label: 'Has an email' },
+  { value: 'business', label: 'Business email only' },
+  { value: 'missing', label: 'No email' },
+];
+
+// 071: companies (B2B) or shops (B2C)
+export const SEGMENT_FILTER_OPTIONS = [
+  { value: '', label: 'All clients' },
+  { value: 'b2b', label: 'Companies (B2B)' },
+  { value: 'b2c', label: 'Shops (B2C)' },
+];

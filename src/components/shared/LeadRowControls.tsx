@@ -104,3 +104,33 @@ export function WebsiteStatusToggle({ status, onToggle }: WebsiteStatusTogglePro
     </button>
   );
 }
+
+/**
+ * The client's email (071), taken from their website. A "personal" tag marks a gmail-style
+ * address: it reaches a person, not the company, so it is weaker for campaigns.
+ */
+export function LeadEmail({ email, note }: { email?: string; note?: string }) {
+  const { t } = useI18n();
+  if (!email) return <span className="text-xs text-[#6b6b6b]">—</span>;
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <a
+        href={`mailto:${email}`}
+        dir="ltr"
+        onClick={e => e.stopPropagation()}
+        title={email}
+        className="inline-block max-w-48 truncate text-xs text-[#dfff03] hover:underline"
+      >
+        {email}
+      </a>
+      {note === 'found_personal' && (
+        <span
+          title={t('A personal address (gmail and the like), not a company one')}
+          className="shrink-0 rounded border border-[#a0a0a0]/25 bg-[#a0a0a0]/10 px-1.5 py-0.5 text-[10px] text-[#a0a0a0]"
+        >
+          {t('Personal')}
+        </span>
+      )}
+    </span>
+  );
+}

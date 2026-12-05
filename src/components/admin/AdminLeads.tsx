@@ -202,7 +202,7 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
   const [importError, setImportError] = useState('');
   const [importing, setImporting] = useState(false);
   // Which save is in flight, so its button is disabled and double clicks are ignored.
-  const [busy, setBusy] = useState<'' | 'assign' | 'delete' | 'phone' | 'addLead' | 'comment'>('');
+  const [busy, setBusy] = useState<'' | 'assign' | 'delete' | 'phone' | 'addLead' | 'comment' | 'withdraw'>('');
   const runBusy = async (key: Exclude<typeof busy, ''>, action: () => Promise<void>) => {
     if (busy) return;
     setBusy(key);
@@ -396,6 +396,33 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
     setSelected([]);
     setAssignModal(false);
     setAssignTo('');
+  };
+
+  // Pull selected clients back from whoever holds them: they return to the pool
+  // as if they had never been distributed. The "contacted" mark is kept (072).
+  const handleWithdrawSelected = async () => {
+    const taken = selected.filter(id => leads.find(l => l.id === id)?.assignedTo);
+    if (!taken.length) {
+      setErrorMsg(t('None of the selected clients are assigned to anyone.'));
+      return;
+    }
+    const ok = await confirm({
+      title: 'Withdraw clients',
+      message: t('Withdraw {n} client(s)? They go back to the pool as if never distributed. This cannot be undone.', { n: taken.length }),
+      confirmLabel: 'Withdraw',
+      danger: true,
+    });
+    if (!ok) return;
+    setErrorMsg('');
+    const { data, error } = await supabase.rpc('withdraw_leads', { p_lead_ids: taken });
+    if (error) { setErrorMsg(error.message); return; }
+    const withdrawn = Number(data?.withdrawn ?? 0);
+    const blocked = Number(data?.blocked ?? 0);
+    toast(blocked
+      ? t('Withdrew {n} clients · {b} skipped (they have a live deal)', { n: withdrawn, b: blocked })
+      : t('Withdrew {n} clients', { n: withdrawn }));
+    setSelected([]);
+    await loadData(page);
   };
 
   const handleDeleteSelected = async () => {
@@ -833,6 +860,10 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
           <span className="text-sm text-[#dfff03]">{t('{n} selected', { n: selected.length })}</span>
           <Button variant="primary" size="sm" onClick={() => setAssignModal(true)}>{t('Assign {n} Selected', { n: selected.length })}</Button>
           <Button variant="secondary" size="sm" onClick={() => setBulkTypesModal(true)}>{t('Edit types')}</Button>
+          <Button variant="secondary" size="sm" disabled={busy === 'withdraw'}
+            onClick={() => runBusy('withdraw', handleWithdrawSelected)}>
+            {t('Withdraw {n}', { n: selected.length })}
+          </Button>
           {can('leads.delete') && <Button variant="danger" size="sm" disabled={busy === 'delete'} onClick={() => runBusy('delete', handleDeleteSelected)}>{t('Delete {n}', { n: selected.length })}</Button>}
           <Button variant="ghost" size="sm" className="ms-auto" onClick={() => setSelected([])}>{t('Clear selection')}</Button>
         </div>

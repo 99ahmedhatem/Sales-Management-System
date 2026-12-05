@@ -1360,4 +1360,11 @@ export const ar: Record<string, string> = {
   "You haven't distributed any clients to your team yet.": "لسه ما وزّعتش أي عملاء لفريقك.",
   "No active team members to distribute to.": "مفيش موظفين نشطين في فريقك للتوزيع عليهم.",
   "Takes unassigned clients and spreads them evenly over the team members you choose.": "بياخد من العملاء غير الموزّعين خالص ويوزّعهم بالتساوي على الموظفين اللي تختارهم من فريقك.",
+  "Withdraw": "سحب",
+  "Withdraw clients": "سحب عملاء",
+  "Withdraw {n}": "سحب {n}",
+  "Withdraw {n} client(s)? They go back to the pool as if never distributed. This cannot be undone.": "تسحب {n} عميل؟ هيرجعوا للقائمة كأنهم ما اتوزعوش قبل كده. العملية دي مالهاش رجعة.",
+  "Withdrew {n} clients": "تم سحب {n} عميل",
+  "Withdrew {n} clients · {b} skipped (they have a live deal)": "تم سحب {n} عميل · {b} اتخطّوا (عليهم صفقة شغالة)",
+  "None of the selected clients are assigned to anyone.": "مفيش أي عميل من المحددين موزّع على حد.",
 };

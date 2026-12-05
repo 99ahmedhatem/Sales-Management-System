@@ -17,6 +17,7 @@ import { TableSkeleton } from "./components/shared/motion"
 import { AppOverlaysProvider } from "./components/shared/AppOverlays"
 import { registerServiceWorker } from "./lib/push"
 import { PermissionsProvider } from "./hooks/usePermissions"
+import { useHeartbeat } from "./hooks/usePresence"
 import ImpersonationBanner from "./components/shared/ImpersonationBanner"
 
 const AdminDashboard = lazy(() => import("./components/admin/AdminDashboard"))
@@ -215,6 +216,9 @@ export default function App() {
     }
   }, [myId])
 
+  // Before the early returns: hooks must run on every render.
+  useHeartbeat(!!session)
+
   if (!authChecked) {
     return (
       <div className="min-h-screen bg-[#0c0c0c] flex items-center justify-center text-[#a0a0a0] text-sm">
@@ -248,7 +252,7 @@ export default function App() {
       key={session.role}
       role={session.role}
       userId={session.userId}
-      onLogout={() => supabase.auth.signOut()}
+      onLogout={async () => { await supabase.rpc('go_offline'); await supabase.auth.signOut(); }}
     >
       {(page) => (
         <ErrorBoundary resetKey={page}>

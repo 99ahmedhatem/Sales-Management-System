@@ -29,6 +29,8 @@ export interface User {
   role: Role;
   status: 'active' | 'inactive';
   lastLogin: string;
+  /** 074: last heartbeat from the browser. Within ONLINE_WINDOW_MS = on the system now. */
+  lastSeenAt?: string;
   email: string;
   managerId?: string; // for sales/telesales: which manager they report to
   commissionPercent?: number; // % of the deal price this user earns directly

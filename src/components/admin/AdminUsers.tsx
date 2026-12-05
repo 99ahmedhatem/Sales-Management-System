@@ -9,6 +9,7 @@ import { useRealtimeRefresh } from '../../hooks/useRealtimeRefresh';
 import { useI18n } from '../../i18n/I18nProvider';
 import { dateLocale } from '../../i18n/locale';
 import { ClientLink, useProfileViewer } from '../shared/AppOverlays';
+import { isOnline, lastSeenLabel, useOnlineTick } from '../../hooks/usePresence';
 
 function mapUser(row: any): User {
   return {
@@ -19,6 +20,7 @@ function mapUser(row: any): User {
     status: row.status,
     email: row.email,
     lastLogin: row.last_login ?? undefined,
+    lastSeenAt: row.last_seen_at ?? undefined,
     managerId: row.manager_id ?? undefined,
     commissionPercent: row.commission_percent !== null && row.commission_percent !== undefined ? Number(row.commission_percent) : 0,
   };
@@ -27,6 +29,7 @@ function mapUser(row: any): User {
 export default function AdminUsers({ userId: myId }: { userId: string }) {
   const { t, lang } = useI18n();
   const openProfile = useProfileViewer();
+  useOnlineTick(); // re-render every 30s so a dot goes grey without a reload
   const [users, setUsers] = useState<User[]>([]);
   const [emailConfirmed, setEmailConfirmed] = useState<Record<string, boolean>>({});
   const [togglingEmail, setTogglingEmail] = useState<Record<string, boolean>>({});
@@ -396,7 +399,19 @@ export default function AdminUsers({ userId: myId }: { userId: string }) {
                 <div className="flex items-center gap-3">
                   <Avatar name={u.fullName} />
                   <div>
-                    <div className="text-white font-medium text-sm">{u.fullName}</div>
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        title={isOnline(u.lastSeenAt)
+                          ? t('On the system now')
+                          : t('Last seen: {when}', { when: lastSeenLabel(u.lastSeenAt, t) })}
+                        className={`inline-block h-2 w-2 shrink-0 rounded-full ${
+                          isOnline(u.lastSeenAt)
+                            ? 'bg-[#22c55e] shadow-[0_0_0_3px_rgba(34,197,94,0.18)]'
+                            : 'bg-[#3f3f3f]'
+                        }`}
+                      />
+                      <span className="text-white font-medium text-sm">{u.fullName}</span>
+                    </div>
                     <div className="text-[#6b6b6b] text-xs">{u.email}</div>
                   </div>
                 </div>

@@ -389,6 +389,18 @@ const followUpsNavItem: NavItem = {
   ),
 }
 
+// 082: الحضور — مين دخل الساعة كام وقعد قد إيه. للأدمن والمدير؛ والمدير بيشوف فريقه
+// بس، والحد ده متطبّق جوه get_attendance في الداتابيز مش في الواجهة.
+const attendanceNavItem: NavItem = {
+  key: "attendance",
+  label: "Attendance",
+  icon: (
+    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+    </svg>
+  ),
+}
+
 // 073: the client report, reachable on its own — no need to open a client first.
 // No permission key: everybody who can see a client may read that client's report,
 // and search_my_leads (078) already limits each role to the clients they may see.
@@ -498,9 +510,9 @@ export default function AppShell({ role, userId, onLogout, children }: Props) {
 
   const allNav =
     role === "manager"
-      ? [...roleNav, myQueueNavItem, myMeetingsNavItem, followUpsNavItem, clientReportsNavItem, teamNavItem, packagesNavItem, profileNavItem]
+      ? [...roleNav, myQueueNavItem, myMeetingsNavItem, followUpsNavItem, clientReportsNavItem, teamNavItem, attendanceNavItem, packagesNavItem, profileNavItem]
       : role === "admin"
-        ? [...roleNav, myQueueNavItem, myMeetingsNavItem, followUpsNavItem, clientReportsNavItem, teamNavItem, packagesNavItem, whatsappNavItem, discoveryNavItem, permissionsNavItem, profileNavItem]
+        ? [...roleNav, myQueueNavItem, myMeetingsNavItem, followUpsNavItem, clientReportsNavItem, teamNavItem, attendanceNavItem, packagesNavItem, whatsappNavItem, discoveryNavItem, permissionsNavItem, profileNavItem]
         : role === "telesales"
           ? [...roleNav, myMeetingsNavItem, followUpsNavItem, clientReportsNavItem, earningsNavItem, packagesNavItem, profileNavItem]
           : role === "sales_telesales"

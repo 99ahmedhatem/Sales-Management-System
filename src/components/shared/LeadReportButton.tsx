@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '../../supabaseClient';
 import { useI18n } from '../../i18n/I18nProvider';
 import { Button, Modal } from '../ui';
-import { printReportPdf } from '../../lib/reportPdf';
+import { printReportPdf, ReportSections } from '../../lib/reportPdf';
 
 export interface ReportLead {
   id: string;
@@ -19,6 +19,7 @@ interface Report {
   id: string;
   status: 'queued' | 'running' | 'done' | 'failed';
   report_md: string | null;
+  report_json: ReportSections | null;
   facts: Record<string, unknown> | null;
   error: string | null;
   created_at: string;
@@ -126,6 +127,7 @@ export function LeadReportBody({ lead }: { lead: ReportLead }) {
       region: lead.region,
       owner: lead.owner,
       reportMd: report.report_md ?? '',
+      reportJson: report.report_json,
       facts: report.facts,
       generatedAt: report.finished_at,
     });
@@ -172,11 +174,11 @@ export function LeadReportBody({ lead }: { lead: ReportLead }) {
 
       {report?.status === 'done' && (
         <>
-          {report.report_md && (
-            <pre className="max-h-[28rem] overflow-auto whitespace-pre-wrap rounded border border-[#2a2a2a] bg-[#0c0c0c] p-3 text-xs leading-relaxed text-[#d4d4d4]" dir="auto">
-              {report.report_md}
-            </pre>
-          )}
+          <div className="max-h-[28rem] overflow-auto rounded border border-[#2a2a2a] bg-[#0c0c0c] p-3" dir="auto">
+            {report.report_json
+              ? <ReportView r={report.report_json} />
+              : <pre className="whitespace-pre-wrap text-xs leading-relaxed text-[#d4d4d4]">{report.report_md}</pre>}
+          </div>
           {report.finished_at && (
             <p className="text-[10px] text-[#6b6b6b]">
               {t('Generated at {when}', { when: new Date(report.finished_at).toLocaleString() })}
@@ -184,6 +186,80 @@ export function LeadReportBody({ lead }: { lead: ReportLead }) {
           )}
         </>
       )}
+    </div>
+  );
+}
+
+/** نفس أقسام الـ PDF، معروضة في اللوحة — عشان اللي بيقرا على الشاشة يشوف نفس الترتيب. */
+function ReportView({ r }: { r: ReportSections }) {
+  const { t } = useI18n();
+  const Head = ({ children }: { children: React.ReactNode }) => (
+    <h4 className="mb-1 mt-3 border-s-2 border-[#dfff03] ps-2 text-xs font-semibold text-white first:mt-0">{children}</h4>
+  );
+  const List = ({ items }: { items: string[] }) => (
+    <ul className="list-disc space-y-1 ps-5 text-xs leading-relaxed text-[#d4d4d4]">
+      {items.map((x, i) => <li key={i}>{x}</li>)}
+    </ul>
+  );
+
+  return (
+    <div className="text-xs leading-relaxed text-[#d4d4d4]">
+      {r.summary && (<><Head>{t('Executive summary')}</Head><p className="mb-2">{r.summary}</p></>)}
+
+      {(r.works?.length || r.fails?.length) ? (
+        <>
+          <Head>{t('What works and what does not')}</Head>
+          <div className="mb-2 grid gap-2 sm:grid-cols-2">
+            {r.works?.length ? (
+              <div className="rounded border border-[#2a2a2a] bg-[#101401] p-2">
+                <p className="mb-1 font-semibold text-[#9bc53d]">✓ {t('Works well')}</p>
+                <List items={r.works} />
+              </div>
+            ) : null}
+            {r.fails?.length ? (
+              <div className="rounded border border-[#2a2a2a] bg-[#140b0b] p-2">
+                <p className="mb-1 font-semibold text-[#ff6b6b]">✗ {t('Does not work')}</p>
+                <List items={r.fails} />
+              </div>
+            ) : null}
+          </div>
+        </>
+      ) : null}
+
+      {r.verdict && (
+        <p className="mb-2 border-s-2 border-[#dfff03] bg-[#141601] p-2">
+          <span className="font-semibold text-white">{t('Bottom line')}: </span>{r.verdict}
+        </p>
+      )}
+
+      {r.issues?.length ? (
+        <>
+          <Head>{t('Technical issues to fix')}</Head>
+          <ul className="mb-2 list-disc space-y-1 ps-5">
+            {r.issues.map((i, n) => (
+              <li key={n}>{i.title && <b className="text-[#ff9b8a]">{i.title}: </b>}{i.detail}</li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+
+      {r.recommendations?.length ? (
+        <>
+          <Head>{t('Recommendations, by priority')}</Head>
+          <ol className="mb-2 space-y-1">
+            {r.recommendations.map((i, n) => (
+              <li key={n} className="flex gap-2">
+                <span className="mt-0.5 flex h-4 w-4 flex-none items-center justify-center rounded bg-[#dfff03] text-[10px] font-bold text-black">{n + 1}</span>
+                <span>{i.title && <b className="text-white">{i.title}. </b>}{i.detail}</span>
+              </li>
+            ))}
+          </ol>
+        </>
+      ) : null}
+
+      {r.questions?.length ? (
+        <><Head>{t('Questions for the call')}</Head><List items={r.questions} /></>
+      ) : null}
     </div>
   );
 }

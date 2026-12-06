@@ -1447,4 +1447,12 @@ export const ar: Record<string, string> = {
   "Social accounts": "حسابات السوشيال",
   "Tracking pixels": "بيكسلات التتبع",
   "none found": "مالقاش حاجة",
+  "Executive summary": "الملخص التنفيذي",
+  "What works and what does not": "التشخيص: اللي شغال واللي لأ",
+  "Works well": "يعمل جيدًا",
+  "Does not work": "لا يعمل",
+  "Bottom line": "الخلاصة",
+  "Technical issues to fix": "مشاكل تقنية يجب إصلاحها",
+  "Recommendations, by priority": "التوصيات — بالأولوية",
+  "Questions for the call": "أسئلة يسألها السيلز في المكالمة",
 };

@@ -23,7 +23,8 @@ async function callGemini(model: string, prompt: string): Promise<Response> {
     headers: { 'x-goog-api-key': GEMINI_KEY, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       contents: [{ parts: [{ text: prompt }] }],
-      generationConfig: { maxOutputTokens: 3000, temperature: 0.3 },
+      // JSON mode: التقرير بيترسم من حقول ثابتة، فأي انحراف في تنسيق الموديل كان بيكسر الشكل.
+      generationConfig: { maxOutputTokens: 4000, temperature: 0.3, responseMimeType: 'application/json' },
     }),
   })
 }
@@ -100,6 +101,80 @@ async function writeWithClaude(prompt: string): Promise<string> {
   if (!r.ok) throw new Error(`Claude: ${r.status} ${(await r.text()).slice(0, 300)}`)
   const j = await r.json()
   return (j.content ?? []).map((c: { text?: string }) => c.text ?? '').join('\n').trim()
+}
+
+/** حقل نصي من الموديل: لازم يكون string، وبنقصّه عشان ما يكبرش التقرير بلا داعي. */
+function str(v: unknown, max = 1200): string {
+  return typeof v === 'string' ? v.trim().slice(0, max) : ''
+}
+
+/** قايمة سطور نصية. */
+function strList(v: unknown, max = 8): string[] {
+  return Array.isArray(v) ? v.map(x => str(x, 400)).filter(Boolean).slice(0, max) : []
+}
+
+/** قايمة {عنوان، تفصيل}. بنقبل برضه سطر نصي لوحده عشان ما نخسرش محتوى. */
+function pairList(v: unknown, max = 8): { title: string; detail: string }[] {
+  if (!Array.isArray(v)) return []
+  return v.map(item => {
+    if (typeof item === 'string') return { title: '', detail: str(item, 500) }
+    const o = (item ?? {}) as Record<string, unknown>
+    return { title: str(o.title, 120), detail: str(o.detail, 500) }
+  }).filter(x => x.title || x.detail).slice(0, max)
+}
+
+/**
+ * رد الموديل → أقسام التقرير. بيرجّع null لو مش JSON أصلاً، ساعتها بنعرض النص زي ما هو.
+ * كل حقل بيتنضّف بنفسه، فحتى لو الموديل زوّد أو نقّص حاجة التقرير بيفضل يترسم.
+ */
+function parseReport(raw: string): Record<string, unknown> | null {
+  const text = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim()
+  const start = text.indexOf('{')
+  const end = text.lastIndexOf('}')
+  if (start === -1 || end <= start) return null
+
+  let obj: Record<string, unknown>
+  try { obj = JSON.parse(text.slice(start, end + 1)) } catch { return null }
+
+  const out = {
+    summary: str(obj.summary, 1500),
+    works: strList(obj.works),
+    fails: strList(obj.fails),
+    verdict: str(obj.verdict, 1200),
+    issues: pairList(obj.issues),
+    recommendations: pairList(obj.recommendations),
+    questions: strList(obj.questions, 6),
+  }
+  // فاضي خالص = الموديل مارجّعش حاجة مفيدة
+  const empty = !out.summary && !out.works.length && !out.fails.length && !out.verdict
+    && !out.issues.length && !out.recommendations.length
+  return empty ? null : out
+}
+
+/** نفس التقرير كنص مقروء: ده اللي بيتحفظ في report_md للتقارير القديمة وللعرض البسيط. */
+function renderMarkdown(r: Record<string, unknown>): string {
+  const works = r.works as string[]
+  const fails = r.fails as string[]
+  const issues = r.issues as { title: string; detail: string }[]
+  const recs = r.recommendations as { title: string; detail: string }[]
+  const questions = r.questions as string[]
+  const parts: string[] = []
+
+  if (r.summary) parts.push(`## الملخص التنفيذي\n${r.summary}`)
+  if (works.length) parts.push(`## يعمل جيدًا\n${works.map(w => `- ${w}`).join('\n')}`)
+  if (fails.length) parts.push(`## لا يعمل\n${fails.map(f => `- ${f}`).join('\n')}`)
+  if (r.verdict) parts.push(`## الخلاصة\n${r.verdict}`)
+  if (issues.length) {
+    parts.push(`## مشاكل تقنية يجب إصلاحها\n${issues
+      .map(i => `- ${i.title ? `**${i.title}:** ` : ''}${i.detail}`).join('\n')}`)
+  }
+  if (recs.length) {
+    parts.push(`## التوصيات — بالأولوية\n${recs
+      .map((i, n) => `${n + 1}. ${i.title ? `**${i.title}.** ` : ''}${i.detail}`).join('\n')}`)
+  }
+  if (questions.length) parts.push(`## أسئلة يسألها السيلز\n${questions.map(q => `- ${q}`).join('\n')}`)
+
+  return parts.join('\n\n')
 }
 
 const MAX_BYTES = 500_000
@@ -369,64 +444,69 @@ Deno.serve(async (req) => {
       facts.site_note = 'مافيش موقع مسجل'
     }
 
-    let report = ''
-    {
-      // تقرير بيع، مش تحليل محايد: بنية «مدح حقيقي ← فجوات مسمّاة ← إثبات تقني ←
-      // خلاصة ← اللي جهّزناه» — نفس البنية اللي بتقنع في تقارير انطلاق المبدئية.
-      // المدح الأول مش مجاملة: هو اللي بيخلّي العميل يصدّق النقد اللي بعده.
-      const prompt = `أنت محلل في وكالة تسويق رقمي سعودية اسمها «انطلاق». معاك بيانات اتجمعت آليًا من موقع عميل محتمل.
+    // التقرير بيترجع كأقسام ثابتة، مش ماركداون حر: الـ PDF بيرسم كل قسم بشكله (ملخص،
+    // جدول أرقام، تشخيص في عمودين، خلاصة، مشاكل تقنية، توصيات مرقّمة)، وده مستحيل
+    // يطلع مظبوط لو الشكل متوقّف على إن الموديل يكتب العناوين بنفس الطريقة كل مرة.
+    const prompt = `أنت محلل في وكالة تسويق رقمي سعودية اسمها «انطلاق». معاك بيانات اتجمعت آليًا من موقع عميل محتمل.
 
-اكتب **تقرير مبدئي** بالعربية (Markdown) الهدف منه إن العميل يقتنع يدخل معانا في خدمات السيو والسوشيال والمحتوى. مش تحليل محايد — ده تقرير بيع محترم، بيبني ثقة بالصدق مش بالمبالغة.
+اكتب تقرير مبدئي بالعربية الفصحى المبسّطة، هدفه إن العميل يقتنع يدخل معانا في خدمات السيو والسوشيال والمحتوى. مش تحليل محايد — ده تقرير بيع محترم، بيبني ثقة بالصدق مش بالمبالغة.
 
-البنية بالظبط:
+رجّع **JSON بس** (من غير أي نص قبله أو بعده، ومن غير علامات code fence) بالشكل ده بالظبط:
 
-## الانطباع العام
-ابدأ بالحقيقي الكويس في الموقع (سرعة، بنية SEO، محتوى، وضوح المنتج). المدح ده مش مجاملة — هو اللي بيخلّي العميل يصدّق الكلام اللي بعده. اقفل القسم بجملة: المشكلة مش في المنتج ولا في الموقع، المشكلة في حاجة تانية.
+{
+  "summary": "فقرة الملخص التنفيذي. ابدأ بالحقيقي الكويس في الموقع، واقفل بجملة إن المشكلة مش في المنتج ولا في الموقع. استخدم **نجمتين** حوالين الكلمة المهمة بس.",
+  "works": ["٣ لـ ٥ حاجات شغالة فعلًا، كل واحدة سطر قصير"],
+  "fails": ["٣ لـ ٥ حاجات ناقصة أو مش شغالة، كل واحدة سطر قصير"],
+  "verdict": "فقرة الخلاصة: إيه السقف الحالي للنمو، وإيه اللي لو اتعمل هيفكّه.",
+  "issues": [{ "title": "اسم المشكلة التقنية", "detail": "شرح بالأرقام اللي في البيانات" }],
+  "recommendations": [{ "title": "التوصية في كلمتين أو تلاتة", "detail": "ليه، في سطر أو سطرين" }],
+  "questions": ["٣ لـ ٤ أسئلة يسألها السيلز في المكالمة، مبنية على البيانات دي بالذات"]
+}
 
-## الفجوة الأولى — <سمّيها بنفسك من البيانات>
-أكبر فجوة ظهرت فعلًا. لو السوشيال ضعيف أو مش مربوط بالموقع قول كده بالأرقام اللي عندك. وضّح نتيجتها على البيزنس (مثلًا: كل النمو معتمد على البحث بس، مفيش قناة تبني ثقة باستمرار).
-
-## الفجوة الثانية — <سمّيها بنفسك>
-الفجوة التانية، وغالبًا الإثبات الاجتماعي: آراء عملاء، أرقام استخدام، شعارات عملاء، دراسات حالة، محتوى مستخدمين (UGC). قول اللي **غايب** بالاسم.
-
-## ملاحظات تقنية سريعة
-٣ لـ ٥ نقط تقنية محدّدة **بأرقام من البيانات** (صور من غير نص بديل، وصف الصفحة، H1، Schema، sitemap، زمن التحميل). دي اللي بتثبت إن اللي كاتب التقرير فاحص فعلًا. اقفلها بسطر إن القائمة الكاملة في التقرير المفصّل.
-
-## خلاصة: أين تقف اليوم؟
-فقرة واحدة: إيه السقف الحالي للنمو، وإيه اللي لو اتعمل هيفك السقف ده.
-
-## اللي جهّزناه لكم — ونستعرضه سوا
-٣ لـ ٤ بنود نقدّمها في أول جلسة (تحليل منافسين، خطة محتوى + UGC، القائمة التقنية الكاملة مرتّبة بالأولوية، خطة توزيع على القنوات الصح). دي teaser — عناوين بس من غير تفاصيل التنفيذ.
-
-## أسئلة يسألها السيلز في المكالمة
-٣ لـ ٤ أسئلة مبنية على البيانات دي بالذات.
+شروط المحتوى:
+- "issues": ٣ لـ ٥ مشاكل تقنية محدّدة **بأرقام من البيانات** (صور من غير نص بديل، طول وصف الصفحة، H1، Schema، sitemap، robots، زمن التحميل). دي اللي بتثبت إن اللي كاتب التقرير فاحص فعلًا.
+- "recommendations": ٤ لـ ٦ توصيات مرتّبة بالأولوية، الأهم الأول.
+- "fails": سمّي اللي غايب بالاسم — منصات سوشيال مش موجودة، إثبات اجتماعي (آراء عملاء، شعارات، دراسات حالة)، مدونة، أسئلة شائعة.
 
 قواعد مهمة جدًا:
 - اعتمد على البيانات الموجودة تحت **بس**. أي حاجة مش موجودة قول «مافيش بيانات» صراحة.
-- **ممنوع تمامًا تخترع أرقام**: عدد متابعين، مبيعات، ترتيب في جوجل، ميزانية إعلانات، عدد زوار. البيانات دي مش معاك، فما تذكرش أرقام ليها.
-- وجود Pixel معناه إن أداة تتبع مركّبة بس — ما يثبتش إن فيه حملة شغالة دلوقتي. اكتبها كده بالظبط لو ذكرتها.
+- **ممنوع تمامًا تخترع أرقام**: عدد متابعين، مبيعات، ترتيب في جوجل، ميزانية إعلانات، عدد زوار. البيانات دي مش معاك.
+- وجود Pixel معناه إن أداة تتبع مركّبة بس — ما يثبتش إن فيه حملة شغالة دلوقتي.
 - لينكات السوشيال الموجودة معناها إن الحسابات مذكورة في الموقع — مش معناها إنها نشطة. لو مفيش لينك لمنصة، دي فجوة حقيقية تقدر تقولها بثقة.
-- اكتب بالعربية الفصحى المبسّطة، نبرة محترمة وواثقة، من غير مبالغة ولا وعود بأرقام.
-- قصير وعملي: صفحة أو صفحة ونص.
+- نبرة محترمة وواثقة، من غير مبالغة ولا وعود بأرقام. كل سطر قصير وعملي.
 
 البيانات:
 ${JSON.stringify(facts, null, 2)}`
 
-      // لو الموديل وقع (مفتاح غلط، الحد المجاني خلص، خدمة واقعة) ما بنرميش التقرير كله:
-      // الحقائق هي الجزء اللي فيه المعلومة، والصياغة تحسين عليها. بنسجّل الخطأ جوه التقرير
-      // ونكمل، فالمستخدم يفضل شايف الموقع والمنصة والبكسلز بدل ما يشوف شاشة فشل فاضية.
-      try {
-        if (GEMINI_KEY) report = await writeWithGemini(prompt)
-        else if (ANTHROPIC_KEY) report = await writeWithClaude(prompt)
-        else report = '⚠ مفيش مفتاح موديل (GEMINI_API_KEY أو ANTHROPIC_API_KEY) في أسرار Supabase، فالصياغة مااتعملتش. الحقائق المجمّعة من الموقع محفوظة تحت وهي الأهم.'
-      } catch (modelError) {
-        report = `⚠ الحقائق اتجمعت تمام، بس الصياغة فشلت:\n\n\`${String((modelError as Error)?.message ?? modelError).slice(0, 300)}\`\n\nالحقائق المجمّعة من الموقع تحت.`
+    let report = ''
+    let structured: Record<string, unknown> | null = null
+
+    // لو الموديل وقع (مفتاح غلط، الحد المجاني خلص، خدمة واقعة) ما بنرميش التقرير كله:
+    // الحقائق هي الجزء اللي فيه المعلومة، والصياغة تحسين عليها. بنسجّل الخطأ جوه التقرير
+    // ونكمل، فالمستخدم يفضل شايف الموقع والمنصة والبكسلز بدل ما يشوف شاشة فشل فاضية.
+    try {
+      let raw = ''
+      if (GEMINI_KEY) raw = await writeWithGemini(prompt)
+      else if (ANTHROPIC_KEY) raw = await writeWithClaude(prompt)
+      else raw = ''
+
+      if (!raw) {
+        report = '⚠ مفيش مفتاح موديل (GEMINI_API_KEY أو ANTHROPIC_API_KEY) في أسرار Supabase، فالصياغة مااتعملتش. الحقائق المجمّعة من الموقع محفوظة تحت وهي الأهم.'
+      } else {
+        structured = parseReport(raw)
+        // الموديل رجّع حاجة مش JSON: بنسيبها كنص زي ما هي بدل ما نضيّع التقرير.
+        report = structured ? renderMarkdown(structured) : raw
       }
+    } catch (modelError) {
+      report = `⚠ الحقائق اتجمعت تمام، بس الصياغة فشلت:\n\n\`${String((modelError as Error)?.message ?? modelError).slice(0, 300)}\`\n\nالحقائق المجمّعة من الموقع تحت.`
     }
 
     await db(`lead_reports?id=eq.${reportId}`, {
       method: 'PATCH',
-      body: JSON.stringify({ status: 'done', facts, report_md: report, finished_at: new Date().toISOString() }),
+      body: JSON.stringify({
+        status: 'done', facts, report_md: report, report_json: structured,
+        finished_at: new Date().toISOString(),
+      }),
     })
     return json(200, { ok: true, report_id: reportId })
   } catch (e) {

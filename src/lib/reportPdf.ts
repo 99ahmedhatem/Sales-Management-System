@@ -1,4 +1,4 @@
-// تقرير العميل كـ PDF.
+// تقرير العميل كـ PDF — بنفس شكل تقارير انطلاق الداخلية.
 //
 // بيتعمل بطباعة المتصفح (window.print → "حفظ كـ PDF") مش بمكتبة PDF، لسبب واحد مهم:
 // مكتبات الـ PDF بتحتاج تضمين خط عربي وتتعامل مع اتجاه النص بنفسها، والنتيجة حروف
@@ -10,8 +10,23 @@
 // اللوجو متضمَّن base64 عن قصد (شوف src/assets/intillaqLogo.ts): نافذة الطباعة
 // بتتفتح about:blank، فأي مسار نسبي مش هيتحمّل، وأي تحميل من الشبكة ممكن الطباعة
 // تسبقه والصورة تطلع فاضية.
+//
+// البنية (081): الأقسام جاية من report_json بحقول ثابتة، والجداول بتتبني هنا من
+// `facts` — يعني الأرقام اللي في التقرير مقروءة من الموقع، الموديل ما بيكتبهاش.
+// التقارير القديمة فيها ماركداون بس، فلسه بيتعرض بنفس الشكل.
 
 import { INTILLAQ_BRAND, INTILLAQ_LOGO_DATA_URI } from '../assets/intillaqLogo';
+
+/** أقسام التقرير زي ما الموديل بيرجّعها (081). */
+export interface ReportSections {
+  summary?: string;
+  works?: string[];
+  fails?: string[];
+  verdict?: string;
+  issues?: { title?: string; detail?: string }[];
+  recommendations?: { title?: string; detail?: string }[];
+  questions?: string[];
+}
 
 export interface ReportPdfInput {
   clientName: string;
@@ -22,6 +37,7 @@ export interface ReportPdfInput {
   region?: string | null;
   owner?: string | null;
   reportMd: string;
+  reportJson?: ReportSections | null;
   facts: Record<string, unknown> | null;
   generatedAt?: string | null;
   preparedBy?: string | null;
@@ -29,7 +45,9 @@ export interface ReportPdfInput {
 
 const BRAND = INTILLAQ_BRAND;
 const BRAND_DEEP = '#2e3a00';
+const BRAND_TINT = '#f4f8e3';
 const INK = '#111111';
+const BAD = '#c0392b';
 
 function esc(value: unknown): string {
   return String(value ?? '')
@@ -37,15 +55,165 @@ function esc(value: unknown): string {
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
+/** **عريض** و `كود` جوه السطر، بعد التهريب — فمفيش HTML من الموديل بينفّذ. */
+function inline(text: unknown): string {
+  return esc(text)
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/`([^`]+)`/g, '<code>$1</code>');
+}
+
+/** عنوان قسم بالشريط اللايم. */
+function section(title: string, body: string): string {
+  return body ? `<h2>${esc(title)}</h2>${body}` : '';
+}
+
+const LATIN_DIGITS = 'ar-EG-u-nu-latn';
+
+/* ───────────────────────── الجداول: أرقام مقروءة من الموقع ───────────────────────── */
+
+const SOCIAL_LABELS: [string, string][] = [
+  ['instagram', 'إنستجرام'],
+  ['tiktok', 'تيك توك'],
+  ['snapchat', 'سناب شات'],
+  ['twitter', 'X (تويتر)'],
+  ['facebook', 'فيسبوك'],
+  ['linkedin', 'لينكدإن'],
+  ['youtube', 'يوتيوب'],
+  ['whatsapp', 'واتساب'],
+];
+
+/** الحضور على المنصات: موجود في الموقع ولا لأ — ومن غير أي ادعاء إن الحساب نشط. */
+function platformsTable(facts: Record<string, unknown> | null): string {
+  if (!facts) return '';
+  const social = (facts.social ?? {}) as Record<string, string>;
+
+  const rows = SOCIAL_LABELS.map(([key, label]) => {
+    const link = social[key];
+    return `<tr>
+      <td class="t-name">${esc(label)}</td>
+      <td class="${link ? 'ok' : 'bad'}">${link ? 'مذكور في الموقع' : 'مش موجود'}</td>
+      <td dir="ltr" class="t-link">${link ? esc(link) : '—'}</td>
+    </tr>`;
+  }).join('');
+
+  const found = Object.keys(social).length;
+  const note = found
+    ? `الموقع بيشاور على <strong>${found}</strong> ${found === 1 ? 'منصة' : 'منصات'} من ${SOCIAL_LABELS.length}. وجود اللينك معناه إن الحساب مذكور — مش إنه نشط؛ ده بيتأكد في المكالمة.`
+    : 'مفيش ولا لينك لحساب سوشيال في الصفحة الرئيسية — ده أوضح فجوة ظاهرة من برّه.';
+
+  return `
+    <table class="grid">
+      <thead><tr><th>المنصة</th><th>الحالة</th><th>الرابط</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>
+    <p class="after-table">${note}</p>`;
+}
+
+/** قراءات تقنية من الصفحة الرئيسية: كل رقم هنا مقروء من الـ HTML. */
+function technicalTable(facts: Record<string, unknown> | null): string {
+  if (!facts) return '';
+  const seo = (facts.seo ?? {}) as Record<string, unknown>;
+  const domain = (facts.domain ?? {}) as Record<string, unknown>;
+  const meta = (facts.meta ?? {}) as Record<string, unknown>;
+  const tags = (facts.marketing_tags ?? []) as string[];
+  const num = (v: unknown) => (typeof v === 'number' ? v.toLocaleString(LATIN_DIGITS) : null);
+
+  const yes = (v: unknown, good = 'موجود', bad = 'مش موجود') =>
+    `<span class="${v ? 'ok' : 'bad'}">${v ? good : bad}</span>`;
+
+  const rows: [string, string][] = [
+    ['المنصة اللي الموقع متبني عليها', esc(facts.platform ?? 'غير معروف')],
+    ['عمر الدومين', domain.age_years != null ? `${num(domain.age_years)} سنة` : 'مافيش بيانات'],
+    ['زمن تحميل الصفحة', facts.load_ms != null ? `${num(facts.load_ms)} مللي ثانية` : '—'],
+    ['عدد الكلمات في الصفحة', num(seo.words_on_page) ?? '—'],
+    [
+      'صور من غير نص بديل (alt)',
+      seo.images_total != null
+        ? `${num(seo.images_without_alt)} من ${num(seo.images_total)}`
+        : '—',
+    ],
+    [
+      'وصف الصفحة (meta description)',
+      seo.has_description
+        ? `${num(seo.description_length)} حرف`
+        : '<span class="bad">مش موجود</span>',
+    ],
+    ['عنوان الصفحة (title)', seo.title_length ? `${num(seo.title_length)} حرف` : '<span class="bad">مش موجود</span>'],
+    ['عناوين H1', seo.h1_count != null ? `${num(seo.h1_count)}` : '—'],
+    ['بيانات منظّمة (Schema)', yes(seo.has_schema)],
+    ['Open Graph (شكل اللينك لما يتشارك)', yes(seo.has_open_graph)],
+    ['robots.txt', yes(seo.has_robots_txt)],
+    ['sitemap.xml', yes(seo.has_sitemap_xml)],
+    ['بكسلز تتبع / إعلانات', tags.length ? esc(tags.join(' · ')) : '<span class="bad">مفيش</span>'],
+    ['سلة شراء ظاهرة', yes(meta.hasCart, 'ظاهرة', 'مش ظاهرة')],
+  ];
+
+  return `<table class="grid two">
+    <tbody>${rows.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${v}</td></tr>`).join('')}</tbody>
+  </table>`;
+}
+
+/** إشارات الثقة: اللي بيحوّل الزائر لعميل، واللي غيابه بيتسمّى بالاسم. */
+function trustTable(facts: Record<string, unknown> | null): string {
+  const trust = (facts?.trust ?? null) as Record<string, boolean> | null;
+  if (!trust) return '';
+  const labels: [string, string][] = [
+    ['has_testimonials', 'آراء عملاء'],
+    ['has_reviews_widget', 'تقييمات موثّقة'],
+    ['has_client_logos', 'شعارات عملاء'],
+    ['has_case_studies', 'دراسات حالة'],
+    ['has_blog', 'مدونة'],
+    ['has_faq', 'أسئلة شائعة'],
+    ['has_about', 'صفحة «من نحن»'],
+    ['has_live_chat', 'شات مباشر'],
+  ];
+  return `<div class="chips">${labels
+    .map(([k, label]) =>
+      `<span class="chip ${trust[k] ? 'chip-ok' : 'chip-bad'}">${trust[k] ? '✓' : '✗'} ${esc(label)}</span>`)
+    .join('')}</div>`;
+}
+
+/* ───────────────────────── الأقسام اللي الموديل بيكتبها ───────────────────────── */
+
+function diagnosisHtml(works: string[], fails: string[]): string {
+  if (!works.length && !fails.length) return '';
+  const col = (title: string, mark: string, items: string[], kind: string) => `
+    <div class="col ${kind}">
+      <div class="col-head">${esc(title)} ${mark}</div>
+      <ul>${items.map(i => `<li>${inline(i)}</li>`).join('')}</ul>
+    </div>`;
+
+  return `<div class="cols">
+    ${works.length ? col('يعمل جيدًا', '✓', works, 'col-ok') : ''}
+    ${fails.length ? col('لا يعمل', '✗', fails, 'col-bad') : ''}
+  </div>`;
+}
+
+function issuesHtml(issues: { title?: string; detail?: string }[]): string {
+  if (!issues.length) return '';
+  return `<ul class="issues">${issues
+    .map(i => `<li>${i.title ? `<b>${esc(i.title)}:</b> ` : ''}${inline(i.detail ?? '')}</li>`)
+    .join('')}</ul>`;
+}
+
+function recommendationsHtml(recs: { title?: string; detail?: string }[]): string {
+  if (!recs.length) return '';
+  return `<ol class="recs">${recs
+    .map((r, n) => `<li>
+        <span class="num">${(n + 1).toLocaleString(LATIN_DIGITS)}</span>
+        <span class="rec-body">${r.title ? `<strong>${esc(r.title)}.</strong> ` : ''}${inline(r.detail ?? '')}</span>
+      </li>`)
+    .join('')}</ol>`;
+}
+
 /**
- * Markdown مبسّط → HTML. التقرير جاي من الموديل بأقسام ## ونقط -، فدي كل اللي محتاجينه.
- * أي حاجة تانية بتتعرض كنص عادي بعد التهريب، فمفيش HTML من الموديل بيتنفّذ.
+ * التقارير القديمة (قبل 081) فيها ماركداون بس. بنعرضها زي ما هي بدل ما نضيّعها،
+ * والجداول فوقها بتتبني من facts عادي — فحتى القديم بيطلع بالشكل الجديد.
  */
-function markdownToHtml(md: string): string {
+function legacyMarkdown(md: string): string {
   const lines = esc(md).split(/\r?\n/);
   const out: string[] = [];
   let inList = false;
-
   const closeList = () => { if (inList) { out.push('</ul>'); inList = false; } };
 
   for (const raw of lines) {
@@ -53,86 +221,38 @@ function markdownToHtml(md: string): string {
     if (!line) { closeList(); continue; }
 
     const heading = line.match(/^(#{1,4})\s+(.*)$/);
-    if (heading) {
-      closeList();
-      const level = Math.min(heading[1].length + 1, 4); // ## → h3
-      out.push(`<h${level}>${heading[2]}</h${level}>`);
-      continue;
-    }
+    if (heading) { closeList(); out.push(`<h2>${heading[2]}</h2>`); continue; }
 
     const bullet = line.match(/^[-*•]\s+(.*)$/);
     if (bullet) {
       if (!inList) { out.push('<ul>'); inList = true; }
-      out.push(`<li>${inline(bullet[1])}</li>`);
+      out.push(`<li>${bullet[1].replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')}</li>`);
       continue;
     }
 
     closeList();
-    out.push(`<p>${inline(line)}</p>`);
+    out.push(`<p>${line.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')}</p>`);
   }
   closeList();
   return out.join('\n');
 }
 
-/** **عريض** و `كود` جوه السطر. */
-function inline(text: string): string {
-  return text
-    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-    .replace(/`([^`]+)`/g, '<code>$1</code>');
-}
-
-/** شريط الملخص: أهم ٤ حقائق في أول نظرة، قبل ما حد يقرا سطر. */
-function summaryHtml(facts: Record<string, unknown> | null): string {
-  if (!facts) return '';
-  const domain = facts.domain as { age_years?: number } | undefined;
-  const social = (facts.social ?? {}) as Record<string, string>;
-  const tags = (facts.marketing_tags ?? []) as string[];
-
-  const cards: [string, string][] = [
-    ['المنصة', esc(facts.platform ?? 'غير معروف')],
-    ['عمر الدومين', domain?.age_years != null ? `${domain.age_years} سنة` : 'مافيش بيانات'],
-    ['بكسلز تتبع', tags.length ? String(tags.length) : 'مفيش'],
-    ['حسابات سوشيال', Object.keys(social).length ? String(Object.keys(social).length) : 'مفيش'],
-  ];
-
-  return `<div class="summary">${cards
-    .map(([k, v]) => `<div class="card"><div class="card-k">${k}</div><div class="card-v">${v}</div></div>`)
-    .join('')}</div>`;
-}
-
-function factsHtml(facts: Record<string, unknown> | null): string {
-  if (!facts) return '';
-  const domain = facts.domain as { age_years?: number; registrar?: string; registered?: string } | undefined;
-  const social = (facts.social ?? {}) as Record<string, string>;
-  const tags = (facts.marketing_tags ?? []) as string[];
-  const meta = facts.meta as { title?: string; prices?: string[]; hasCart?: boolean } | undefined;
-
-  const rows: [string, string][] = [
-    ['المنصة', esc(facts.platform ?? '—')],
-    ['عمر الدومين', domain?.age_years != null ? `${domain.age_years} سنة` : '—'],
-    ['مسجّل عند', esc(domain?.registrar ?? '—')],
-    ['الموقع فتح', facts.site_reachable ? 'نعم' : 'لأ'],
-    ['سلة شراء', meta?.hasCart ? 'موجودة' : 'مش ظاهرة'],
-    ['بكسلز التتبع', tags.length ? esc(tags.join(' · ')) : 'مفيش'],
-    ['حسابات سوشيال', Object.keys(social).length ? esc(Object.keys(social).join(' · ')) : 'مفيش'],
-    ['عنوان الصفحة', esc(meta?.title ?? '—')],
-  ];
-
-  return `
-    <h3>الحقائق المجمّعة من الموقع</h3>
-    <p class="muted">دي البيانات الخام اللي التحليل اتبنى عليها — مش رأي، مقروءة من الموقع نفسه.</p>
-    <table>
-      <tbody>
-        ${rows.map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join('')}
-      </tbody>
-    </table>`;
-}
+/* ───────────────────────────────── المستند ───────────────────────────────── */
 
 function documentHtml(input: ReportPdfInput): string {
   // ar-EG بالأرقام اللاتينية: باقي التقرير (أسعار، عمر الدومين، تليفون) كله لاتيني،
   // والأرقام الهندية جنبهم بتبان كإنها غلطة.
-  const fmt = (d: Date) => d.toLocaleString('ar-EG-u-nu-latn', { dateStyle: 'medium', timeStyle: 'short' });
-  const when = fmt(input.generatedAt ? new Date(input.generatedAt) : new Date());
+  const d = input.generatedAt ? new Date(input.generatedAt) : new Date();
+  const when = d.toLocaleDateString(LATIN_DIGITS, { day: 'numeric', month: 'long', year: 'numeric' });
+  const monthYear = d.toLocaleDateString(LATIN_DIGITS, { month: 'long', year: 'numeric' });
+
+  const r = input.reportJson ?? null;
+  const works = r?.works ?? [];
+  const fails = r?.fails ?? [];
+  const hasSections = Boolean(
+    r && (r.summary || works.length || fails.length || r.verdict || r.issues?.length || r.recommendations?.length),
+  );
+
   const metaBits = [
     input.clientCode && `كود: ${esc(input.clientCode)}`,
     input.phone && `تليفون: ${esc(input.phone)}`,
@@ -141,98 +261,170 @@ function documentHtml(input: ReportPdfInput): string {
     input.owner && `المسؤول: ${esc(input.owner)}`,
   ].filter(Boolean) as string[];
 
+  const body = hasSections
+    ? `
+      ${r?.summary ? `${section('الملخص التنفيذي', '')}<div class="callout">${inline(r.summary)}</div>` : ''}
+
+      ${section('الحضور على المنصات', platformsTable(input.facts))}
+
+      ${section('قراءات تقنية من الصفحة الرئيسية', technicalTable(input.facts) + trustTable(input.facts))}
+
+      ${section('التشخيص: ما الذي يعمل وما الذي لا يعمل', diagnosisHtml(works, fails))}
+
+      ${r?.verdict ? `<p class="verdict"><b>الخلاصة:</b> ${inline(r.verdict)}</p>` : ''}
+
+      ${section('مشاكل تقنية يجب إصلاحها', issuesHtml(r?.issues ?? []))}
+
+      ${section('التوصيات — بالأولوية', recommendationsHtml(r?.recommendations ?? []))}
+
+      ${section('أسئلة يسألها السيلز في المكالمة',
+        (r?.questions ?? []).length
+          ? `<ul class="qs">${(r?.questions ?? []).map(q => `<li>${inline(q)}</li>`).join('')}</ul>`
+          : '')}
+    `
+    : `
+      ${section('الحضور على المنصات', platformsTable(input.facts))}
+      ${section('قراءات تقنية من الصفحة الرئيسية', technicalTable(input.facts) + trustTable(input.facts))}
+      ${legacyMarkdown(input.reportMd || 'مفيش تحليل مكتوب في التقرير ده.')}
+    `;
+
   return `<!doctype html>
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8">
-<title>تقرير العميل — ${esc(input.clientName)}</title>
+<title>تقرير — ${esc(input.clientName)}</title>
 <style>
-  @page { size: A4; margin: 13mm 12mm; }
+  @page { size: A4; margin: 14mm 12mm; }
   * { box-sizing: border-box; }
   body {
     margin: 0; color: ${INK}; background: #fff;
     font-family: "Segoe UI", "Noto Naskh Arabic", "Arial", system-ui, sans-serif;
-    font-size: 11pt; line-height: 1.75;
+    font-size: 10.5pt; line-height: 1.7;
     -webkit-print-color-adjust: exact; print-color-adjust: exact;
   }
   .sheet { max-width: 186mm; margin: 0 auto; }
 
   /* الهيدر: نفس إحساس الهوية — أسود بوهج زيتوني خفيف واللوجو اللايم */
   header.brand {
-    background: #000 radial-gradient(120% 180% at 15% -40%, ${BRAND_DEEP} 0%, #000 60%);
-    color: #fff; padding: 16px 20px; border-radius: 12px; margin-bottom: 20px;
-    display: flex; align-items: center; justify-content: space-between; gap: 18px;
+    background: #000 radial-gradient(120% 200% at 12% -50%, ${BRAND_DEEP} 0%, #000 62%);
+    color: #fff; padding: 18px 24px 20px; border-radius: 14px; margin-bottom: 16px;
   }
-  header.brand img { height: 30px; width: auto; display: block; }
-  .doc-kind { font-size: 9.5pt; color: #9c9c9c; text-align: start; line-height: 1.6; }
-  .doc-kind b { display: block; color: ${BRAND}; font-size: 10.5pt; font-weight: 600; }
+  header.brand img { height: 34px; width: auto; display: block; }
+  .kicker { font-size: 9pt; color: #9c9c9c; margin: 12px 0 12px; }
+  header.brand h1 { font-size: 21pt; margin: 0 0 8px; line-height: 1.35; }
+  .byline { font-size: 9.5pt; color: #b9b9b9; margin: 0; }
+  .pill {
+    display: inline-block; margin-top: 14px; background: ${BRAND}; color: #000;
+    font-size: 10pt; font-weight: 700; border-radius: 999px; padding: 5px 16px;
+  }
 
-  h1 { font-size: 18pt; margin: 0 0 6px; line-height: 1.35; }
   .client-meta { font-size: 9.5pt; color: #555; margin: 0 0 3px; }
   .client-meta span { margin-inline-end: 14px; white-space: nowrap; }
   .site { font-size: 9.5pt; color: #3a6ea5; }
-  .rule { height: 3px; background: ${BRAND}; border-radius: 2px; margin: 12px 0 16px; }
 
-  /* شريط الملخص */
-  .summary { display: flex; gap: 8px; margin: 0 0 20px; }
-  .summary .card {
-    flex: 1; border: 1px solid #e6e6e6; border-top: 3px solid ${BRAND};
-    border-radius: 8px; padding: 8px 10px; background: #fcfcfc;
+  h2 {
+    font-size: 13.5pt; margin: 16px 0 8px; line-height: 1.4;
+    padding-inline-start: 12px; border-inline-start: 5px solid ${BRAND};
   }
-  .card-k { font-size: 8.5pt; color: #777; margin-bottom: 2px; }
-  .card-v { font-size: 11.5pt; font-weight: 600; color: #1a1a1a; line-height: 1.35; }
-
-  h2, h3 { margin: 20px 0 7px; line-height: 1.4; }
-  h2 { font-size: 13.5pt; }
-  h3 {
-    font-size: 12pt; padding-inline-start: 11px; position: relative;
-    border-inline-start: 4px solid ${BRAND};
-  }
-  h4 { font-size: 11pt; margin: 13px 0 4px; color: #333; }
   p { margin: 0 0 8px; }
-  ul { margin: 0 0 10px; padding-inline-start: 18px; }
-  li { margin-bottom: 5px; }
+  strong, b { color: #000; }
+  code { background: #f2f2f2; padding: 1px 5px; border-radius: 3px; font-size: 9.5pt; }
+
+  /* الملخص التنفيذي */
+  .callout {
+    background: ${BRAND_TINT}; border: 1px solid #e2ebc2; border-radius: 12px;
+    padding: 12px 16px; margin: 0 0 6px;
+  }
+  .verdict {
+    border-inline-start: 4px solid ${BRAND}; background: #fafcf0;
+    padding: 10px 14px; border-radius: 8px; margin: 14px 0 6px;
+  }
+
+  table.grid { width: 100%; border-collapse: collapse; margin: 6px 0 4px; font-size: 10pt; }
+  table.grid thead th {
+    background: #111; color: #fff; font-weight: 600; padding: 7px 12px; text-align: start;
+  }
+  table.grid td, table.grid tbody th { padding: 5px 12px; border-bottom: 1px solid #ededed; text-align: start; }
+  table.grid tbody tr:nth-child(even) { background: #fafafa; }
+  table.two tbody th { width: 46%; font-weight: 600; color: #444; background: #fafafa; }
+  .t-name { font-weight: 600; }
+  .t-link { color: #3a6ea5; font-size: 9pt; word-break: break-all; }
+  .ok { color: #4a7c13; font-weight: 600; }
+  .bad { color: ${BAD}; font-weight: 600; }
+  .after-table { font-size: 9.5pt; color: #444; margin: 8px 0 0; }
+
+  .chips { margin: 10px 0 0; }
+  .chip {
+    display: inline-block; font-size: 9pt; border-radius: 999px;
+    padding: 3px 11px; margin: 0 0 6px 6px; border: 1px solid #e0e0e0;
+  }
+  .chip-ok { background: ${BRAND_TINT}; border-color: #dce7b4; color: #3f6a10; }
+  .chip-bad { background: #fdf0ee; border-color: #f3d6d1; color: ${BAD}; }
+
+  /* التشخيص في عمودين زي التقرير الأصلي */
+  .cols { display: flex; gap: 12px; }
+  .col { flex: 1; border: 1px solid #e6e6e6; border-radius: 12px; padding: 12px 14px; }
+  .col-ok { background: ${BRAND_TINT}; border-color: #e2ebc2; }
+  .col-bad { background: #fff; }
+  .col-head { font-weight: 700; font-size: 11pt; margin-bottom: 6px; }
+  .col-ok .col-head { color: #3f6a10; }
+  .col-bad .col-head { color: ${BAD}; }
+  .col ul { margin: 0; padding-inline-start: 16px; }
+  .col li { margin-bottom: 5px; font-size: 9.5pt; }
+
+  ul.issues { margin: 0; padding-inline-start: 18px; }
+  ul.issues li { margin-bottom: 7px; }
+  ul.issues b { color: ${BAD}; }
+  ul.qs { margin: 0; padding-inline-start: 18px; }
+  ul.qs li { margin-bottom: 5px; }
   li::marker { color: ${BRAND_DEEP}; }
-  strong { color: #000; }
-  code { background: #f2f2f2; padding: 1px 5px; border-radius: 3px; font-size: 10pt; }
-  .muted { color: #666; font-size: 9.5pt; margin-top: -2px; }
 
-  table { width: 100%; border-collapse: collapse; margin: 8px 0 14px; font-size: 10.5pt; }
-  th, td { border: 1px solid #e6e6e6; padding: 7px 10px; text-align: start; vertical-align: top; }
-  th { background: #fafafa; width: 34%; font-weight: 600; color: #444; }
+  /* التوصيات: رقم في دايرة لايم وكارت حواليه */
+  ol.recs { list-style: none; margin: 0; padding: 0; }
+  ol.recs li {
+    display: flex; gap: 10px; align-items: flex-start;
+    border: 1px solid #e6e6e6; border-inline-end: 4px solid ${BRAND};
+    border-radius: 10px; padding: 8px 13px; margin-bottom: 6px;
+  }
+  .num {
+    flex: none; width: 21px; height: 21px; border-radius: 6px; background: ${BRAND};
+    color: #000; font-weight: 700; font-size: 9.5pt; text-align: center; line-height: 21px;
+  }
+  .rec-body { flex: 1; }
 
+  .note { font-size: 9pt; color: #777; margin-top: 14px; }
   footer {
-    margin-top: 24px; padding-top: 10px; border-top: 1px solid #e6e6e6;
+    margin-top: 18px; padding-top: 10px; border-top: 1px solid #e6e6e6;
     font-size: 8.5pt; color: #888;
     display: flex; justify-content: space-between; gap: 12px;
   }
+  footer b { color: #333; letter-spacing: .04em; }
 
   /* ما نقطعش قسم على صفحتين من غير داعي */
-  h2, h3, h4 { page-break-after: avoid; break-after: avoid; }
-  table, ul, .summary { page-break-inside: avoid; break-inside: avoid; }
+  h2 { page-break-after: avoid; break-after: avoid; }
+  table, .cols, .callout, ol.recs li, .chips { page-break-inside: avoid; break-inside: avoid; }
 </style>
 </head>
 <body>
   <div class="sheet">
     <header class="brand">
       <img src="${INTILLAQ_LOGO_DATA_URI}" alt="intillaq">
-      <div class="doc-kind"><b>تقرير عميل</b>${esc(when)}</div>
+      <div class="kicker">انطلاق · تقرير مبدئي</div>
+      <h1>${esc(input.clientName)}</h1>
+      <p class="byline">إعداد: ${esc(input.preparedBy || 'فريق انطلاق الرقمي')} · ${esc(when)}</p>
+      <div><span class="pill">تحليل ورأي وتوصيات</span></div>
     </header>
 
-    <h1>${esc(input.clientName)}</h1>
     ${metaBits.length ? `<p class="client-meta">${metaBits.map(b => `<span>${b}</span>`).join('')}</p>` : ''}
     ${input.website ? `<p class="client-meta site" dir="ltr">${esc(input.website)}</p>` : ''}
-    <div class="rule"></div>
 
-    ${summaryHtml(input.facts)}
+    ${body}
 
-    ${markdownToHtml(input.reportMd || 'مفيش تحليل مكتوب في التقرير ده.')}
-
-    ${factsHtml(input.facts)}
+    <p class="note">ملاحظة: كل الأرقام أعلاه مقروءة آليًا من الصفحة الرئيسية للموقع بتاريخ ${esc(when)}، وقابلة للتغيّر. وجود بكسل تتبع معناه إن الأداة مركّبة — مش دليل على حملة شغالة دلوقتي.</p>
 
     <footer>
-      <span>${input.preparedBy ? `اتعمل بواسطة: ${esc(input.preparedBy)}` : ''}</span>
-      <span>البكسل معناه إن أداة تتبع مركّبة — مش دليل على حملة شغالة دلوقتي.</span>
+      <span><b>INTILLAQ</b> · intillaq.com</span>
+      <span>تقرير تحليل العميل — ${esc(monthYear)}</span>
     </footer>
   </div>
 </body>
@@ -257,4 +449,9 @@ export function printReportPdf(input: ReportPdfInput): boolean {
   else win.onload = () => window.setTimeout(fire, 250);
 
   return true;
+}
+
+/** نفس المستند كـ HTML — بيتستخدم في اختبار الشكل من غير ما نفتح نافذة طباعة. */
+export function reportPdfHtml(input: ReportPdfInput): string {
+  return documentHtml(input);
 }

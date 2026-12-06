@@ -1,13 +1,72 @@
 // analyze-lead (073): تقرير تفصيلي عن العميل — يسحب الموقع، يستخرج الحقائق، ثم يحللها بـ Claude.
-// منشورة بـ verify_jwt: true — الواجهة بتنده عليها بـ supabase.functions.invoke فبتبعت توكن المستخدم.
+// ⚠ منشورة بـ verify_jwt: false عن قصد، زي check-websites: لو البوابة هي اللي بتتحقق من التوكن،
+// بترفض الـ preflight (OPTIONS) اللي المتصفح بيبعتُه من غير Authorization، والنتيجة
+// "Failed to send a request to the Edge Function" من غير ما الكود يشتغل أصلاً.
+// التحقق بقى جوه الفنكشن (callerId + صاحب التقرير) — مفيش أي تنازل عن الأمان.
 // الفلو: request_lead_report(p_lead) → invoke('analyze-lead', { report_id }) → get_lead_report(p_lead)
-// محتاجة ANTHROPIC_API_KEY في أسرار Supabase (و CLAUDE_MODEL اختياري).
+// الصياغة: GEMINI_API_KEY (مجاني، الأول) أو ANTHROPIC_API_KEY (مدفوع). من غيرهم التقرير
+// بيطلع بالحقائق المجمّعة بس — جمع الحقائق نفسه مابيحتاجش أي مفتاح.
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!
 const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
+// مزوّدين: Gemini (عنده free tier) أو Claude. اللي مفتاحه موجود هو اللي بيشتغل،
+// و Gemini الأول عشان هو المجاني. من غير أي مفتاح، التقرير بيطلع بالحقائق بس.
+const GEMINI_KEY = Deno.env.get('GEMINI_API_KEY') ?? ''
+const GEMINI_MODEL = Deno.env.get('GEMINI_MODEL') ?? 'gemini-2.0-flash'
 const ANTHROPIC_KEY = Deno.env.get('ANTHROPIC_API_KEY') ?? ''
 const MODEL = Deno.env.get('CLAUDE_MODEL') ?? 'claude-sonnet-4-5'
 
+/** يكتب التقرير بـ Gemini. بيرمي استثناء بنص الخطأ عشان يتسجّل في lead_reports.error. */
+async function writeWithGemini(prompt: string): Promise<string> {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`
+  const r = await fetch(url, {
+    method: 'POST',
+    headers: { 'x-goog-api-key': GEMINI_KEY, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      contents: [{ parts: [{ text: prompt }] }],
+      generationConfig: { maxOutputTokens: 2000, temperature: 0.3 },
+    }),
+  })
+  if (!r.ok) throw new Error(`Gemini: ${r.status} ${(await r.text()).slice(0, 300)}`)
+  const j = await r.json()
+  const parts = j?.candidates?.[0]?.content?.parts ?? []
+  const text = parts.map((p: { text?: string }) => p.text ?? '').join('\n').trim()
+  if (!text) throw new Error(`Gemini: رد فاضي ${JSON.stringify(j).slice(0, 300)}`)
+  return text
+}
+
+/** يكتب التقرير بـ Claude (مدفوع). */
+async function writeWithClaude(prompt: string): Promise<string> {
+  const r = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: { 'x-api-key': ANTHROPIC_KEY, 'anthropic-version': '2023-06-01', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: MODEL, max_tokens: 2000, messages: [{ role: 'user', content: prompt }] }),
+  })
+  if (!r.ok) throw new Error(`Claude: ${r.status} ${(await r.text()).slice(0, 300)}`)
+  const j = await r.json()
+  return (j.content ?? []).map((c: { text?: string }) => c.text ?? '').join('\n').trim()
+}
+
 const MAX_BYTES = 500_000
+
+const cors = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, apikey, x-client-info, content-type',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+}
+const json = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json' } })
+
+/** مين بيستدعي الفنكشن؟ بنسأل Auth بالتوكن بتاعه. null = توكن مش صالح. */
+async function callerId(req: Request): Promise<string | null> {
+  const auth = req.headers.get('Authorization') ?? ''
+  if (!auth.toLowerCase().startsWith('bearer ')) return null
+  try {
+    const r = await fetch(`${SUPABASE_URL}/auth/v1/user`, { headers: { apikey: SERVICE_KEY, Authorization: auth } })
+    if (!r.ok) return null
+    const u = await r.json()
+    return typeof u?.id === 'string' ? u.id : null
+  } catch { return null }
+}
 
 async function db(path: string, init: RequestInit = {}) {
   const r = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
@@ -119,15 +178,24 @@ async function domainAge(host: string) {
 }
 
 Deno.serve(async (req) => {
+  // الرد على الـ preflight قبل أي حاجة تانية، وإلا المتصفح بيقطع الطلب
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: cors })
+
   let reportId = ''
   try {
+    const uid = await callerId(req)
+    if (!uid) return json(401, { error: 'unauthorized' })
+
     const { report_id } = await req.json()
     reportId = String(report_id ?? '')
-    if (!reportId) return Response.json({ error: 'report_id required' }, { status: 400 })
+    if (!reportId) return json(400, { error: 'report_id required' })
 
-    const rows = await db(`lead_reports?id=eq.${reportId}&select=id,lead_id,status`)
-    if (!rows.length) return Response.json({ error: 'report not found' }, { status: 404 })
-    if (rows[0].status !== 'queued') return Response.json({ skipped: rows[0].status })
+    const rows = await db(`lead_reports?id=eq.${reportId}&select=id,lead_id,status,requested_by`)
+    if (!rows.length) return json(404, { error: 'report not found' })
+    // التقرير لازم يكون بتاع اللي بيستدعي: request_lead_report هو اللي بيعمل السطر،
+    // وهو أصلاً بيتحقق من can_view_lead قبل ما يعمله.
+    if (rows[0].requested_by !== uid) return json(403, { error: 'not your report' })
+    if (rows[0].status !== 'queued') return json(200, { skipped: rows[0].status })
 
     await db(`lead_reports?id=eq.${reportId}`, { method: 'PATCH', body: JSON.stringify({ status: 'running' }) })
 
@@ -159,7 +227,7 @@ Deno.serve(async (req) => {
     }
 
     let report = ''
-    if (ANTHROPIC_KEY) {
+    {
       const prompt = `أنت محلل أعمال في وكالة تسويق سعودية. معاك بيانات اتجمعت آليًا من موقع عميل محتمل.
 اكتب تقرير بالعربية بصيغة Markdown لموظف مبيعات هيكلمه بعد شوية، بالأقسام دي:
 
@@ -179,23 +247,23 @@ Deno.serve(async (req) => {
 البيانات:
 ${JSON.stringify(facts, null, 2)}`
 
-      const ar = await fetch('https://api.anthropic.com/v1/messages', {
-        method: 'POST',
-        headers: { 'x-api-key': ANTHROPIC_KEY, 'anthropic-version': '2023-06-01', 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: MODEL, max_tokens: 2000, messages: [{ role: 'user', content: prompt }] }),
-      })
-      if (!ar.ok) throw new Error(`Claude: ${ar.status} ${(await ar.text()).slice(0, 300)}`)
-      const j = await ar.json()
-      report = (j.content ?? []).map((c: { text?: string }) => c.text ?? '').join('\n').trim()
-    } else {
-      report = '⚠ مفتاح Claude (ANTHROPIC_API_KEY) مش مضبوط في أسرار Supabase، فالتحليل مااتعملش. الحقائق المجمّعة محفوظة تحت.'
+      // لو الموديل وقع (مفتاح غلط، الحد المجاني خلص، خدمة واقعة) ما بنرميش التقرير كله:
+      // الحقائق هي الجزء اللي فيه المعلومة، والصياغة تحسين عليها. بنسجّل الخطأ جوه التقرير
+      // ونكمل، فالمستخدم يفضل شايف الموقع والمنصة والبكسلز بدل ما يشوف شاشة فشل فاضية.
+      try {
+        if (GEMINI_KEY) report = await writeWithGemini(prompt)
+        else if (ANTHROPIC_KEY) report = await writeWithClaude(prompt)
+        else report = '⚠ مفيش مفتاح موديل (GEMINI_API_KEY أو ANTHROPIC_API_KEY) في أسرار Supabase، فالصياغة مااتعملتش. الحقائق المجمّعة من الموقع محفوظة تحت وهي الأهم.'
+      } catch (modelError) {
+        report = `⚠ الحقائق اتجمعت تمام، بس الصياغة فشلت:\n\n\`${String((modelError as Error)?.message ?? modelError).slice(0, 300)}\`\n\nالحقائق المجمّعة من الموقع تحت.`
+      }
     }
 
     await db(`lead_reports?id=eq.${reportId}`, {
       method: 'PATCH',
       body: JSON.stringify({ status: 'done', facts, report_md: report, finished_at: new Date().toISOString() }),
     })
-    return Response.json({ ok: true, report_id: reportId })
+    return json(200, { ok: true, report_id: reportId })
   } catch (e) {
     const msg = String((e as Error)?.message ?? e).slice(0, 500)
     if (reportId) {
@@ -206,6 +274,6 @@ ${JSON.stringify(facts, null, 2)}`
         })
       } catch { /* ignore */ }
     }
-    return Response.json({ error: msg }, { status: 500 })
+    return json(500, { error: msg })
   }
 })

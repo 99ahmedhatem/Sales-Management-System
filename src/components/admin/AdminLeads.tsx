@@ -31,6 +31,7 @@ import { EMAIL_FILTER_OPTIONS, PHONE_FILTER_OPTIONS, SEGMENT_FILTER_OPTIONS, STA
 import { applyDistributionFilter, distributionOptionsWithUsers } from '../shared/distributionFilter';
 import { applyContactFilters, CHANNEL_FILTER_OPTIONS, CONTACT_DATE_FILTER_OPTIONS, FOLLOW_UP_FILTER_OPTIONS, INTERESTED_FILTER_OPTIONS, REPLIED_FILTER_OPTIONS } from '../shared/contactFilters';
 import { ContactControls, FollowUpControl } from '../shared/ContactTracking';
+import { LeadReportButton } from '../shared/LeadReportButton';
 import { BulkLeadTypesModal, LeadTypeBadges, LeadTypeChecklist, LeadTypeFilter, LeadTypesManagerModal, applyLeadTypeFilter, useLeadTypeLabel, useLeadTypes } from '../shared/LeadTypes';
 
 const HISTORY_FILTER_OPTIONS = [
@@ -987,6 +988,10 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
                   <Td>
                     <div className="flex items-center gap-3">
                     {lead.phone && <WhatsAppButton variant="icon" leadId={lead.id} leadStatus={lead.status} />}
+                    <LeadReportButton
+                      lead={{ id: lead.id, name: lead.name, clientCode: lead.clientCode, phone: lead.phone,
+                              website: lead.website, company: lead.company, region: lead.region }}
+                    />
                     <button
                       className="text-[#4a4a4a] hover:text-[#dfff03] transition-colors"
                       title={t('View details')}

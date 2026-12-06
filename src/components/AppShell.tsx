@@ -389,6 +389,19 @@ const followUpsNavItem: NavItem = {
   ),
 }
 
+// 073: the client report, reachable on its own — no need to open a client first.
+// No permission key: everybody who can see a client may read that client's report,
+// and search_my_leads (078) already limits each role to the clients they may see.
+const clientReportsNavItem: NavItem = {
+  key: "clientreports",
+  label: "Client reports",
+  icon: (
+    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+    </svg>
+  ),
+}
+
 const teamNavItem: NavItem = {
   key: "team",
   label: "Team performance",
@@ -485,15 +498,15 @@ export default function AppShell({ role, userId, onLogout, children }: Props) {
 
   const allNav =
     role === "manager"
-      ? [...roleNav, myQueueNavItem, myMeetingsNavItem, followUpsNavItem, teamNavItem, packagesNavItem, profileNavItem]
+      ? [...roleNav, myQueueNavItem, myMeetingsNavItem, followUpsNavItem, clientReportsNavItem, teamNavItem, packagesNavItem, profileNavItem]
       : role === "admin"
-        ? [...roleNav, myQueueNavItem, myMeetingsNavItem, followUpsNavItem, teamNavItem, packagesNavItem, whatsappNavItem, discoveryNavItem, permissionsNavItem, profileNavItem]
+        ? [...roleNav, myQueueNavItem, myMeetingsNavItem, followUpsNavItem, clientReportsNavItem, teamNavItem, packagesNavItem, whatsappNavItem, discoveryNavItem, permissionsNavItem, profileNavItem]
         : role === "telesales"
-          ? [...roleNav, myMeetingsNavItem, followUpsNavItem, earningsNavItem, packagesNavItem, profileNavItem]
+          ? [...roleNav, myMeetingsNavItem, followUpsNavItem, clientReportsNavItem, earningsNavItem, packagesNavItem, profileNavItem]
           : role === "sales_telesales"
             ? // Sales + telesales (065): the telesales queue + the sales meetings and contracts
-              [...telesalesNav, ...salesNav, followUpsNavItem, earningsNavItem, packagesNavItem, profileNavItem]
-            : [...roleNav, followUpsNavItem, earningsNavItem, packagesNavItem, profileNavItem]
+              [...telesalesNav, ...salesNav, followUpsNavItem, clientReportsNavItem, earningsNavItem, packagesNavItem, profileNavItem]
+            : [...roleNav, followUpsNavItem, clientReportsNavItem, earningsNavItem, packagesNavItem, profileNavItem]
 
   // Packages: admin manages them (packages.manage); other roles get a read-only list (packages.view, 047).
   const nav = allNav.filter((item) => {

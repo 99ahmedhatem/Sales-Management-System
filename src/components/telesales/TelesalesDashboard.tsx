@@ -57,6 +57,7 @@ import { CONTACT_COLUMNS, applyContactFilters } from "../shared/contactFilters"
 import { ContactFilterBar, useContactFilters } from "../shared/ContactFilterBar"
 import { ContactCell, ContactState, contactStateFromRow } from "../shared/ContactTracking"
 import WhatsAppButton from "../shared/WhatsAppButton"
+import { LeadReportButton } from "../shared/LeadReportButton"
 
 /** A row of the queue query. Loose on purpose — see the `as any` note where it is built. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1264,6 +1265,11 @@ export default function TelesalesDashboard({ userId, role = "telesales" }: Props
                   {lead.phone && (
                     <WhatsAppButton variant="icon" leadId={lead.id} leadStatus={lead.status} />
                   )}
+                  <LeadReportButton
+                    lead={{ id: lead.id, name: lead.name, clientCode: lead.clientCode,
+                            phone: lead.phone, website: lead.website, company: lead.company,
+                            region: lead.region }}
+                  />
                   <Button
                     variant="secondary"
                     size="sm"

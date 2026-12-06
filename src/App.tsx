@@ -24,6 +24,7 @@ const AdminDashboard = lazy(() => import("./components/admin/AdminDashboard"))
 
 const InsightsDashboard = lazy(() => import("./components/shared/InsightsDashboard"))
 const FollowUps = lazy(() => import("./components/shared/FollowUps"))
+const ClientReports = lazy(() => import("./components/shared/ClientReports"))
 
 const AdminLeads = lazy(() => import("./components/admin/AdminLeads"))
 
@@ -268,6 +269,7 @@ export default function App() {
           {session.role === "admin" && page === "insights" && <InsightsDashboard role="admin" />}
           {session.role === "manager" && page === "insights" && <InsightsDashboard role="manager" />}
           {page === "followups" && <FollowUps />}
+          {page === "clientreports" && <ClientReports />}
           {(session.role === "admin" || session.role === "manager") && page === "team" && (
             <TeamPerformance mode="team" userId={session.userId} role={session.role} />
           )}

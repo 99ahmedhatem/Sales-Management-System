@@ -26,6 +26,7 @@ import { usePermissions } from '../../hooks/usePermissions';
 import { applyContactFilters, hasContactFilters } from '../shared/contactFilters';
 import { ContactFilterBar, useContactFilters } from '../shared/ContactFilterBar';
 import { ContactCell, ContactState, contactStateFromRow } from '../shared/ContactTracking';
+import WhatsAppButton from '../shared/WhatsAppButton';
 
 const DISTRIBUTION_ROLES = ['telesales', 'sales', 'sales_telesales'];
 
@@ -629,12 +630,15 @@ export default function ManagerDashboard({ userId }: Props) {
                   )}
                 </Td>
                 <Td>
-                  <button
-                    onClick={e => { e.stopPropagation(); openAssign([l.id]); }}
-                    className="text-[#dfff03] text-xs hover:underline"
-                  >
-                    {t('Assign')}
-                  </button>
+                  <div className="flex items-center gap-3" onClick={e => e.stopPropagation()}>
+                    {l.phone && <WhatsAppButton variant="icon" leadId={l.id} leadStatus={l.status} />}
+                    <button
+                      onClick={() => openAssign([l.id])}
+                      className="text-[#dfff03] text-xs hover:underline"
+                    >
+                      {t('Assign')}
+                    </button>
+                  </div>
                 </Td>
                 </Tr>
               ))}

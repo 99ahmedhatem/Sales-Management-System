@@ -17,14 +17,15 @@ const ANTHROPIC_KEY = Deno.env.get('ANTHROPIC_API_KEY') ?? ''
 const MODEL = Deno.env.get('CLAUDE_MODEL') ?? 'claude-sonnet-4-5'
 
 /** نداء واحد لموديل Gemini معيّن. */
-async function callGemini(model: string, prompt: string): Promise<Response> {
+async function callGemini(model: string, prompt: string, signal?: AbortSignal): Promise<Response> {
   return await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
     method: 'POST',
+    signal,
     headers: { 'x-goog-api-key': GEMINI_KEY, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       contents: [{ parts: [{ text: prompt }] }],
       // JSON mode: التقرير بيترسم من حقول ثابتة، فأي انحراف في تنسيق الموديل كان بيكسر الشكل.
-      generationConfig: { maxOutputTokens: 4000, temperature: 0.3, responseMimeType: 'application/json' },
+      generationConfig: { maxOutputTokens: 2500, temperature: 0.3, responseMimeType: 'application/json' },
     }),
   })
 }
@@ -54,7 +55,7 @@ async function pickLiveFlashModel(): Promise<string | null> {
 }
 
 /** يكتب التقرير بـ Gemini. بيرمي استثناء بنص الخطأ عشان يتسجّل في lead_reports.error. */
-async function writeWithGemini(prompt: string): Promise<string> {
+async function writeWithGemini(prompt: string, signal?: AbortSignal): Promise<string> {
   const sleep = (ms: number) => new Promise(res => setTimeout(res, ms))
   let used = GEMINI_MODEL
   let r: Response | null = null
@@ -63,8 +64,8 @@ async function writeWithGemini(prompt: string): Promise<string> {
   // 404 = الاسم اتشال → نسأل جوجل عن المتاح.  429/503 = الموديل مزنوق دلوقتي
   // ("high demand ... try again later") → استنى وجرّب تاني. الاتنين مش سبب لفشل
   // التقرير: الأول بيتحل بالاسم الصح والتاني بيعدي لوحده بعد ثواني.
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    r = await callGemini(used, prompt)
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    r = await callGemini(used, prompt, signal)
     if (r.ok) break
 
     const body = (await r.text()).slice(0, 200)
@@ -76,8 +77,8 @@ async function writeWithGemini(prompt: string): Promise<string> {
       used = fallback
       continue
     }
-    if ((r.status === 429 || r.status >= 500) && attempt < 3) {
-      await sleep(attempt * 2500)
+    if ((r.status === 429 || r.status >= 500) && attempt < 2) {
+      await sleep(1500)
       continue
     }
     break
@@ -92,11 +93,12 @@ async function writeWithGemini(prompt: string): Promise<string> {
 }
 
 /** يكتب التقرير بـ Claude (مدفوع). */
-async function writeWithClaude(prompt: string): Promise<string> {
+async function writeWithClaude(prompt: string, signal?: AbortSignal): Promise<string> {
   const r = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
+    signal,
     headers: { 'x-api-key': ANTHROPIC_KEY, 'anthropic-version': '2023-06-01', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model: MODEL, max_tokens: 3000, messages: [{ role: 'user', content: prompt }] }),
+    body: JSON.stringify({ model: MODEL, max_tokens: 2500, messages: [{ role: 'user', content: prompt }] }),
   })
   if (!r.ok) throw new Error(`Claude: ${r.status} ${(await r.text()).slice(0, 300)}`)
   const j = await r.json()
@@ -179,6 +181,9 @@ function renderMarkdown(r: Record<string, unknown>): string {
 
 const MAX_BYTES = 500_000
 
+/** أقصى وقت نستناه الموديل. أقل من حد الفنكشن بفارق كبير عشان نضمن إننا نكتب النتيجة. */
+const MODEL_BUDGET_MS = 60_000
+
 const cors = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, apikey, x-client-info, content-type',
@@ -215,7 +220,7 @@ async function db(path: string, init: RequestInit = {}) {
   return r.json()
 }
 
-async function fetchPage(url: string, ms = 9000): Promise<string | null> {
+async function fetchPage(url: string, ms = 7000): Promise<string | null> {
   const ctl = new AbortController()
   const t = setTimeout(() => ctl.abort(), ms)
   try {
@@ -343,7 +348,7 @@ function meta(html: string) {
 }
 
 /** هل الملف ده موجود على الموقع؟ (robots.txt / sitemap.xml) */
-async function headOk(url: string, ms = 5000): Promise<boolean> {
+async function headOk(url: string, ms = 4000): Promise<boolean> {
   const ctl = new AbortController()
   const t = setTimeout(() => ctl.abort(), ms)
   try {
@@ -356,7 +361,7 @@ async function headOk(url: string, ms = 5000): Promise<boolean> {
 // عمر الدومين من RDAP (مجاني، بدون مفتاح)
 async function domainAge(host: string) {
   const base = host.replace(/^www\./, '')
-  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 7000)
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 5000)
   try {
     const r = await fetch(`https://rdap.org/domain/${base}`, { signal: ctl.signal, headers: { Accept: 'application/json' } })
     if (!r.ok) return null
@@ -447,6 +452,20 @@ Deno.serve(async (req) => {
     // التقرير بيترجع كأقسام ثابتة، مش ماركداون حر: الـ PDF بيرسم كل قسم بشكله (ملخص،
     // جدول أرقام، تشخيص في عمودين، خلاصة، مشاكل تقنية، توصيات مرقّمة)، وده مستحيل
     // يطلع مظبوط لو الشكل متوقّف على إن الموديل يكتب العناوين بنفس الطريقة كل مرة.
+    // اللي بيتبعت للموديل أصغر من اللي بيتحفظ: بايتات الصفحة وأنواع الـ Schema والأسعار
+    // ما بتضيفش حاجة للتحليل، والتليفون والإيميل مالهمش لازمة أصلاً — والبرومبت الأقصر أسرع.
+    const promptFacts = {
+      ...facts,
+      html_bytes: undefined,
+      client: { ...(facts.client as Record<string, unknown>), phone: undefined, email: undefined },
+      seo: { ...(facts.seo as Record<string, unknown>), schema_types: undefined },
+      meta: {
+        ...(facts.meta as Record<string, unknown>),
+        prices: undefined,
+        description: String((facts.meta as Record<string, unknown>)?.description ?? '').slice(0, 200),
+      },
+    }
+
     const prompt = `أنت محلل في وكالة تسويق رقمي سعودية اسمها «انطلاق». معاك بيانات اتجمعت آليًا من موقع عميل محتمل.
 
 اكتب تقرير مبدئي بالعربية الفصحى المبسّطة، هدفه إن العميل يقتنع يدخل معانا في خدمات السيو والسوشيال والمحتوى. مش تحليل محايد — ده تقرير بيع محترم، بيبني ثقة بالصدق مش بالمبالغة.
@@ -476,7 +495,7 @@ Deno.serve(async (req) => {
 - نبرة محترمة وواثقة، من غير مبالغة ولا وعود بأرقام. كل سطر قصير وعملي.
 
 البيانات:
-${JSON.stringify(facts, null, 2)}`
+${JSON.stringify(promptFacts, null, 2)}`
 
     let report = ''
     let structured: Record<string, unknown> | null = null
@@ -484,10 +503,15 @@ ${JSON.stringify(facts, null, 2)}`
     // لو الموديل وقع (مفتاح غلط، الحد المجاني خلص، خدمة واقعة) ما بنرميش التقرير كله:
     // الحقائق هي الجزء اللي فيه المعلومة، والصياغة تحسين عليها. بنسجّل الخطأ جوه التقرير
     // ونكمل، فالمستخدم يفضل شايف الموقع والمنصة والبكسلز بدل ما يشوف شاشة فشل فاضية.
+    // الفنكشن عنده حد وقت صارم؛ لما بيتعداه بيتقتل وبيرجّع 546 من غير ما السطر يتكتب،
+    // فالتقرير بيفضل «بيشتغل» لحد ما 079 يقفله. فبنحط مهلة بتاعتنا أقصر: لو الموديل
+    // اتأخر بنكتب الحقائق ونقول إن الصياغة اتأخرت، بدل ما نضيّع الشغل كله.
+    const modelCtl = new AbortController()
+    const modelTimer = setTimeout(() => modelCtl.abort(), MODEL_BUDGET_MS)
     try {
       let raw = ''
-      if (GEMINI_KEY) raw = await writeWithGemini(prompt)
-      else if (ANTHROPIC_KEY) raw = await writeWithClaude(prompt)
+      if (GEMINI_KEY) raw = await writeWithGemini(prompt, modelCtl.signal)
+      else if (ANTHROPIC_KEY) raw = await writeWithClaude(prompt, modelCtl.signal)
       else raw = ''
 
       if (!raw) {
@@ -498,7 +522,12 @@ ${JSON.stringify(facts, null, 2)}`
         report = structured ? renderMarkdown(structured) : raw
       }
     } catch (modelError) {
-      report = `⚠ الحقائق اتجمعت تمام، بس الصياغة فشلت:\n\n\`${String((modelError as Error)?.message ?? modelError).slice(0, 300)}\`\n\nالحقائق المجمّعة من الموقع تحت.`
+      const aborted = modelCtl.signal.aborted
+      report = aborted
+        ? '⚠ الحقائق اتجمعت تمام، بس الموديل اتأخر أكتر من المهلة فالصياغة مااتعملتش. اضغط «تقرير جديد» وهي غالبًا هتعدي — الحقائق تحت زي ما هي.'
+        : `⚠ الحقائق اتجمعت تمام، بس الصياغة فشلت:\n\n\`${String((modelError as Error)?.message ?? modelError).slice(0, 300)}\`\n\nالحقائق المجمّعة من الموقع تحت.`
+    } finally {
+      clearTimeout(modelTimer)
     }
 
     await db(`lead_reports?id=eq.${reportId}`, {

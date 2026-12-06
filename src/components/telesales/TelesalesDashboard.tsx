@@ -56,6 +56,7 @@ import { CONTACT_FILTER_OPTIONS, ContactStats, ContactedToggle } from "../shared
 import { CONTACT_COLUMNS, applyContactFilters } from "../shared/contactFilters"
 import { ContactFilterBar, useContactFilters } from "../shared/ContactFilterBar"
 import { ContactCell, ContactState, contactStateFromRow } from "../shared/ContactTracking"
+import WhatsAppButton from "../shared/WhatsAppButton"
 
 /** A row of the queue query. Loose on purpose — see the `as any` note where it is built. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1257,9 +1258,12 @@ export default function TelesalesDashboard({ userId, role = "telesales" }: Props
               </Td>
               <Td>
                 <div
-                  className="flex gap-1"
+                  className="flex items-center gap-1"
                   onClick={(e) => e.stopPropagation()}
                 >
+                  {lead.phone && (
+                    <WhatsAppButton variant="icon" leadId={lead.id} leadStatus={lead.status} />
+                  )}
                   <Button
                     variant="secondary"
                     size="sm"

@@ -50,9 +50,11 @@ export function ContactCell({ state, onChanged }: {
   );
 }
 
-const CHANNELS: { key: string; label: string; icon: string }[] = [
-  { key: 'whatsapp', label: 'WhatsApp', icon: '💬' },
-  { key: 'call', label: 'Call', icon: '📞' },
+// لون لكل قناة: الصف كله رمادي، فاللون هو اللي بيخلّي الأزرار دي تتلقط بالعين،
+// وبيفرّق بين الواتس والمكالمة من غير ما حد يقرا.
+const CHANNELS: { key: string; label: string; icon: string; color: string; ring: string }[] = [
+  { key: 'whatsapp', label: 'WhatsApp', icon: '💬', color: '#25d366', ring: '#25d366' },
+  { key: 'call', label: 'Call', icon: '📞', color: '#64a0ff', ring: '#64a0ff' },
 ];
 
 function shortAgo(iso: string | undefined, t: (k: string, v?: Record<string, string | number>) => string): string {
@@ -121,11 +123,10 @@ export function ContactControls({ lead, onChanged, compact = false }: {
             disabled={!!busy}
             title={t('Log a {channel} contact', { channel: t(c.label) })}
             onClick={() => void logChannel(c.key)}
-            className={`flex h-6 w-6 items-center justify-center rounded border text-xs transition-colors disabled:opacity-50 ${
-              lead.lastChannel === c.key
-                ? 'border-[#dfff03]/40 bg-[#dfff03]/10'
-                : 'border-[#2a2a2a] hover:border-[#4a4a4a]'
-            }`}
+            style={lead.lastChannel === c.key
+              ? { borderColor: c.ring, backgroundColor: `${c.ring}22` }
+              : { borderColor: `${c.ring}55` }}
+            className="flex h-6 w-6 items-center justify-center rounded border text-xs transition-colors hover:brightness-125 disabled:opacity-50"
           >
             <span aria-hidden="true">{c.icon}</span>
           </button>

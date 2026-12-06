@@ -27,6 +27,7 @@ import { applyContactFilters, hasContactFilters } from '../shared/contactFilters
 import { ContactFilterBar, useContactFilters } from '../shared/ContactFilterBar';
 import { ContactCell, ContactState, contactStateFromRow } from '../shared/ContactTracking';
 import WhatsAppButton from '../shared/WhatsAppButton';
+import { LeadReportButton } from '../shared/LeadReportButton';
 
 const DISTRIBUTION_ROLES = ['telesales', 'sales', 'sales_telesales'];
 
@@ -632,6 +633,10 @@ export default function ManagerDashboard({ userId }: Props) {
                 <Td>
                   <div className="flex items-center gap-3" onClick={e => e.stopPropagation()}>
                     {l.phone && <WhatsAppButton variant="icon" leadId={l.id} leadStatus={l.status} />}
+                    <LeadReportButton
+                      lead={{ id: l.id, name: l.name, clientCode: l.clientCode, phone: l.phone,
+                              website: l.website, company: l.company, region: l.region }}
+                    />
                     <button
                       onClick={() => openAssign([l.id])}
                       className="text-[#dfff03] text-xs hover:underline"

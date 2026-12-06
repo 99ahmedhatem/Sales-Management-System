@@ -121,7 +121,8 @@ export default function WhatsAppButton({ leadId, stage, variant = 'button', labe
           disabled={busy}
           aria-busy={busy}
           onClick={() => void open()}
-          className="text-[#4a4a4a] hover:text-[#25d366] transition-colors disabled:cursor-wait"
+          // واتساب بلونه: السطر كله رمادي، فالأيقونة الملوّنة هي اللي بتتلقط بالعين
+          className="text-[#25d366] hover:text-[#4ae585] transition-colors disabled:cursor-wait"
         >
           {busy ? <Spinner /> : <WhatsAppIcon />}
         </button>

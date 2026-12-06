@@ -1455,4 +1455,6 @@ export const ar: Record<string, string> = {
   "Technical issues to fix": "مشاكل تقنية يجب إصلاحها",
   "Recommendations, by priority": "التوصيات — بالأولوية",
   "Questions for the call": "أسئلة يسألها السيلز في المكالمة",
+  "SEO analysis": "تحليل السيو",
+  "Site speed": "سرعة الموقع",
 };

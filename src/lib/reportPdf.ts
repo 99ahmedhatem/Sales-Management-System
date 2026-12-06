@@ -22,6 +22,8 @@ export interface ReportSections {
   summary?: string;
   works?: string[];
   fails?: string[];
+  seo?: string;
+  speed?: string;
   verdict?: string;
   issues?: { title?: string; detail?: string }[];
   recommendations?: { title?: string; detail?: string }[];
@@ -142,10 +144,64 @@ function technicalTable(facts: Record<string, unknown> | null): string {
     ['عناوين H1', seo.h1_count != null ? `${num(seo.h1_count)}` : '—'],
     ['بيانات منظّمة (Schema)', yes(seo.has_schema)],
     ['Open Graph (شكل اللينك لما يتشارك)', yes(seo.has_open_graph)],
+    ['جاهز للموبايل (viewport)', yes(seo.has_viewport, 'نعم', 'لأ')],
+    ['روابط داخلية / خارجية', `${num(seo.internal_links) ?? '—'} / ${num(seo.external_links) ?? '—'}`],
+    [
+      'يمنع الفهرسة (noindex)',
+      seo.blocks_indexing ? '<span class="bad">نعم — جوجل مش بيفهرس الصفحة</span>' : '<span class="ok">لأ</span>',
+    ],
     ['robots.txt', yes(seo.has_robots_txt)],
     ['sitemap.xml', yes(seo.has_sitemap_xml)],
     ['بكسلز تتبع / إعلانات', tags.length ? esc(tags.join(' · ')) : '<span class="bad">مفيش</span>'],
     ['سلة شراء ظاهرة', yes(meta.hasCart, 'ظاهرة', 'مش ظاهرة')],
+  ];
+
+  return `<table class="grid two">
+    <tbody>${rows.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${v}</td></tr>`).join('')}</tbody>
+  </table>`;
+}
+
+
+/** سرعة الموقع: كل رقم مقروء من الصفحة نفسها — السيرفر، الحجم، اللي بيوقف الرسم، الصور. */
+function speedTable(facts: Record<string, unknown> | null): string {
+  const sp = (facts?.speed ?? null) as Record<string, unknown> | null;
+  if (!sp) return '';
+  const num = (v: unknown) => (typeof v === 'number' ? v.toLocaleString(LATIN_DIGITS) : '—');
+
+  /** حكم بسيط على الرقم عشان الصفحة تتقرا من نظرة، مش مجرد أرقام. */
+  const judge = (ok: boolean, text: string) => `<span class="${ok ? 'ok' : 'bad'}">${text}</span>`;
+  const ttfb = sp.ttfb_ms as number | undefined;
+  const kb = sp.page_kb as number | undefined;
+  const blocking = (sp.scripts_blocking_render as number ?? 0) + (sp.stylesheets_blocking_render as number ?? 0);
+  const imgs = sp.images_total as number ?? 0;
+
+  const rows: [string, string][] = [
+    [
+      'زمن أول بايت (سرعة السيرفر)',
+      ttfb != null ? judge(ttfb < 800, `${num(ttfb)} مللي ثانية`) : '—',
+    ],
+    ['زمن تحميل الصفحة كاملة', sp.total_ms != null ? `${num(sp.total_ms)} مللي ثانية` : '—'],
+    ['حجم صفحة HTML', kb != null ? judge(kb < 150, `${num(kb)} كيلوبايت`) : '—'],
+    ['الضغط (gzip/brotli)', judge(Boolean(sp.compressed), sp.compressed ? String(sp.compression) : 'مش مفعّل')],
+    ['سكربتات وستايلات بتوقف رسم الصفحة', judge(blocking <= 3, num(blocking))],
+    ['إجمالي السكربتات', num(sp.scripts_total)],
+    [
+      'صور بتحميل مؤجل (lazy)',
+      imgs ? judge((sp.images_lazy as number ?? 0) > imgs / 2, `${num(sp.images_lazy)} من ${num(imgs)}`) : '—',
+    ],
+    [
+      'صور بأبعاد محدّدة (ضد اهتزاز الصفحة)',
+      imgs ? judge((sp.images_with_dimensions as number ?? 0) > imgs / 2, `${num(sp.images_with_dimensions)} من ${num(imgs)}`) : '—',
+    ],
+    [
+      'صور بصيغة حديثة (WebP/AVIF)',
+      imgs ? judge((sp.images_modern_format as number ?? 0) > 0, `${num(sp.images_modern_format)} من ${num(imgs)}`) : '—',
+    ],
+    [
+      'نطاقات خارجية بتتحمّل مع الصفحة',
+      judge((sp.third_party_hosts as number ?? 0) <= 8, num(sp.third_party_hosts)),
+    ],
+    ['ملفات خطوط', num(sp.font_files)],
   ];
 
   return `<table class="grid two">
@@ -250,7 +306,8 @@ function documentHtml(input: ReportPdfInput): string {
   const works = r?.works ?? [];
   const fails = r?.fails ?? [];
   const hasSections = Boolean(
-    r && (r.summary || works.length || fails.length || r.verdict || r.issues?.length || r.recommendations?.length),
+    r && (r.summary || works.length || fails.length || r.seo || r.speed || r.verdict
+      || r.issues?.length || r.recommendations?.length),
   );
 
   const metaBits = [
@@ -271,6 +328,10 @@ function documentHtml(input: ReportPdfInput): string {
 
       ${section('التشخيص: ما الذي يعمل وما الذي لا يعمل', diagnosisHtml(works, fails))}
 
+      ${r?.seo ? `${section('تحليل السيو', '')}<p>${inline(r.seo)}</p>` : ''}
+
+      ${section('سرعة الموقع', (r?.speed ? `<p>${inline(r.speed)}</p>` : '') + speedTable(input.facts))}
+
       ${r?.verdict ? `<p class="verdict"><b>الخلاصة:</b> ${inline(r.verdict)}</p>` : ''}
 
       ${section('مشاكل تقنية يجب إصلاحها', issuesHtml(r?.issues ?? []))}
@@ -285,6 +346,7 @@ function documentHtml(input: ReportPdfInput): string {
     : `
       ${section('الحضور على المنصات', platformsTable(input.facts))}
       ${section('قراءات تقنية من الصفحة الرئيسية', technicalTable(input.facts) + trustTable(input.facts))}
+      ${section('سرعة الموقع', speedTable(input.facts))}
       ${legacyMarkdown(input.reportMd || 'مفيش تحليل مكتوب في التقرير ده.')}
     `;
 

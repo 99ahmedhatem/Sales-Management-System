@@ -44,94 +44,116 @@ async function callGemini(
 }
 
 /**
- * أسماء موديلات جوجل بتتشال من غير سابق إنذار — `gemini-2.0-flash` اتشال وطلّع 404
- * وكسر التقرير. فبدل ما نثبّت اسم ونستنى يموت تاني، لو الموديل مش موجود بنسأل جوجل
- * نفسها عن المتاح ونجرّب أحدث flash مرة واحدة.
- */
-async function pickLiveFlashModel(): Promise<string | null> {
-  try {
-    const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models', {
-      headers: { 'x-goog-api-key': GEMINI_KEY },
-    })
-    if (!r.ok) return null
-    const j = await r.json()
-    const usable: string[] = (j?.models ?? [])
-      .filter((m: { name?: string; supportedGenerationMethods?: string[] }) =>
-        (m.supportedGenerationMethods ?? []).includes('generateContent')
-        && /flash/i.test(m.name ?? '')
-        && !/vision|embedding|live|image|tts|thinking/i.test(m.name ?? ''))
-      .map((m: { name?: string }) => (m.name ?? '').replace(/^models\//, ''))
-    // الأحدث رقمًا الأول: gemini-3.8-flash قبل gemini-2.0-flash
-    usable.sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))
-    return usable[0] ?? null
-  } catch { return null }
-}
-
-/**
  * قياس نداء الموديل: الاسم، طول البرومبت، وقت كل محاولة وحالتها. بيتحفظ في
  * `facts.model_trace` مع كل تقرير — عشان لما التقرير يبقى بطيء نبص على رقم بدل ما نخمّن.
  */
 export const modelTrace: Record<string, unknown> = {}
 
-/** يكتب التقرير بـ Gemini. بيرمي استثناء بنص الخطأ عشان يتسجّل في lead_reports.error. */
+/**
+ * موديلات بديلة لما الأساسي يكون مزنوق. الأحدث بيبقى الأكتر ازدحامًا على الباقة المجانية،
+ * فبنرتّب الاحتياطي بالعكس: الـ lite الأول (أسرع وأقل زحمة) وبعدين الباقي.
+ */
+async function fallbackModels(exclude: string): Promise<string[]> {
+  try {
+    const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models', {
+      headers: { 'x-goog-api-key': GEMINI_KEY },
+    })
+    if (!r.ok) return []
+    const j = await r.json()
+    const usable: string[] = (j?.models ?? [])
+      .filter((m: { name?: string; supportedGenerationMethods?: string[] }) =>
+        (m.supportedGenerationMethods ?? []).includes('generateContent')
+        && /flash/i.test(m.name ?? '')
+        && !/vision|embedding|live|image|tts|thinking|preview|exp/i.test(m.name ?? ''))
+      .map((m: { name?: string }) => (m.name ?? '').replace(/^models\//, ''))
+      .filter((n: string) => n !== exclude)
+
+    const lite = usable.filter(n => /lite/i.test(n)).sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))
+    const rest = usable.filter(n => !/lite/i.test(n)).sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))
+    return [...lite, ...rest].slice(0, 2)
+  } catch { return [] }
+}
+
+/** أقصى وقت لمحاولة واحدة. المهلة الكلية لوحدها ماكانتش بتكفي: نداء واحد معلّق كان بياكلها. */
+const ATTEMPT_MS = 32_000
+
+/**
+ * يكتب التقرير بـ Gemini.
+ *
+ * ⚠ لما الموديل يبقى مزنوق، جوجل أحيانًا بترد 503 «high demand» على طول، وأحيانًا بتسيب
+ * الاتصال مفتوح من غير رد خالص. القياس أثبت التانية: محاولة فضلت معلّقة لحد ما المهلة
+ * الكلية خلصت من غير ما يتسجّل ولا status. فكل محاولة بقى ليها مهلتها، ولما تعلّق أو
+ * تترفض بننتقل لموديل تاني أقل زحمة بدل ما نضيّع الوقت كله على واحد.
+ */
 async function writeWithGemini(prompt: string, signal?: AbortSignal): Promise<string> {
-  const sleep = (ms: number) => new Promise(res => setTimeout(res, ms))
   const began = Date.now()
-  let used = GEMINI_MODEL
-  let r: Response | null = null
-  let lastNote = ''
-  let tries = 0
   modelTrace.provider = 'gemini'
   modelTrace.prompt_chars = prompt.length
 
-  // 404 = الاسم اتشال → نسأل جوجل عن المتاح.  429/503 = الموديل مزنوق دلوقتي
-  // ("high demand ... try again later") → استنى وجرّب تاني. الاتنين مش سبب لفشل
-  // التقرير: الأول بيتحل بالاسم الصح والتاني بيعدي لوحده بعد ثواني.
-  // بنبتدي بالتفكير مقفول (أسرع بكتير)، ومانفتحوش إلا لو الموديل رفض الحقل.
-  let thinking = false
+  let candidates = [GEMINI_MODEL]
+  let thinking = false          // التفكير مقفول: الحقائق جاهزة والمطلوب صياغة
+  let lastNote = 'مافيش محاولة خلصت'
+  let attempt = 0
 
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    tries = attempt
+  for (let i = 0; i < candidates.length && attempt < 3; i++) {
+    const model = candidates[i]
+    attempt++
+
+    // مهلة المحاولة دي لوحدها، جوه المهلة الكلية
+    const attemptCtl = new AbortController()
+    const onAbort = () => attemptCtl.abort()
+    signal?.addEventListener('abort', onAbort, { once: true })
+    const timer = setTimeout(() => attemptCtl.abort(), ATTEMPT_MS)
     const callBegan = Date.now()
-    r = await callGemini(used, prompt, signal, thinking)
-    modelTrace[`attempt_${attempt}_ms`] = Date.now() - callBegan
-    modelTrace[`attempt_${attempt}_status`] = r.status
-    if (r.ok) break
+
+    let r: Response | null = null
+    try {
+      r = await callGemini(model, prompt, attemptCtl.signal, thinking)
+    } catch {
+      // علّق أو اتقطع: مش غلط من الموديل، بس مش هنستناه
+      modelTrace[`try_${attempt}`] = { model, ms: Date.now() - callBegan, result: signal?.aborted ? 'budget' : 'timeout' }
+      lastNote = `${model}: معلّق أكتر من ${ATTEMPT_MS / 1000} ثانية`
+      if (signal?.aborted) break
+      if (candidates.length === 1) candidates = [...candidates, ...(await fallbackModels(model))]
+      continue
+    } finally {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', onAbort)
+    }
+
+    modelTrace[`try_${attempt}`] = { model, ms: Date.now() - callBegan, result: r.status }
+
+    if (r.ok) {
+      modelTrace.model = model
+      modelTrace.thinking = thinking
+      modelTrace.attempts = attempt
+      modelTrace.total_ms = Date.now() - began
+      const j = await r.json()
+      const parts = j?.candidates?.[0]?.content?.parts ?? []
+      const text = parts.map((p: { text?: string }) => p.text ?? '').join('\n').trim()
+      if (!text) throw new Error(`Gemini (${model}): رد فاضي ${JSON.stringify(j).slice(0, 300)}`)
+      return text
+    }
 
     const body = (await r.text()).slice(0, 200)
-    lastNote = `${r.status} ${body}`
+    lastNote = `${model}: ${r.status} ${body}`
 
-    // الموديل مابيعرفش thinkingConfig — نعيد من غيره مرة واحدة بدل ما نفشل.
+    // الموديل مابيعرفش thinkingConfig — نعيد نفس الموديل من غيره مرة واحدة
     if (r.status === 400 && !thinking && /thinking/i.test(body)) {
       modelTrace.thinking_unsupported = true
       thinking = true
+      i--
       continue
     }
 
-    if (r.status === 404) {
-      const fallback = await pickLiveFlashModel()
-      if (!fallback || fallback === used) throw new Error(`Gemini: الموديل ${used} مش موجود ${body}`)
-      used = fallback
-      continue
-    }
-    if ((r.status === 429 || r.status >= 500) && attempt < 3) {
-      await sleep(1500)
-      continue
-    }
-    break
+    // 404 الاسم اتشال · 429/5xx مزنوق → جرّب موديل تاني
+    if (candidates.length === 1) candidates = [...candidates, ...(await fallbackModels(model))]
   }
 
-  modelTrace.model = used
-  modelTrace.thinking = thinking
-  modelTrace.attempts = tries
+  modelTrace.attempts = attempt
   modelTrace.total_ms = Date.now() - began
-  if (!r || !r.ok) throw new Error(`Gemini (${used}): ${lastNote}`)
-  const j = await r.json()
-  modelTrace.read_ms = Date.now() - began
-  const parts = j?.candidates?.[0]?.content?.parts ?? []
-  const text = parts.map((p: { text?: string }) => p.text ?? '').join('\n').trim()
-  if (!text) throw new Error(`Gemini (${used}): رد فاضي ${JSON.stringify(j).slice(0, 300)}`)
-  return text
+  modelTrace.tried = candidates
+  throw new Error(`Gemini: ${lastNote}`)
 }
 
 /** يكتب التقرير بـ Claude (مدفوع). */
@@ -184,6 +206,8 @@ function parseReport(raw: string): Record<string, unknown> | null {
     summary: str(obj.summary, 1500),
     works: strList(obj.works),
     fails: strList(obj.fails),
+    seo: str(obj.seo, 1500),
+    speed: str(obj.speed, 1500),
     verdict: str(obj.verdict, 1200),
     issues: pairList(obj.issues),
     recommendations: pairList(obj.recommendations),
@@ -191,7 +215,7 @@ function parseReport(raw: string): Record<string, unknown> | null {
   }
   // فاضي خالص = الموديل مارجّعش حاجة مفيدة
   const empty = !out.summary && !out.works.length && !out.fails.length && !out.verdict
-    && !out.issues.length && !out.recommendations.length
+    && !out.seo && !out.speed && !out.issues.length && !out.recommendations.length
   return empty ? null : out
 }
 
@@ -207,6 +231,8 @@ function renderMarkdown(r: Record<string, unknown>): string {
   if (r.summary) parts.push(`## الملخص التنفيذي\n${r.summary}`)
   if (works.length) parts.push(`## يعمل جيدًا\n${works.map(w => `- ${w}`).join('\n')}`)
   if (fails.length) parts.push(`## لا يعمل\n${fails.map(f => `- ${f}`).join('\n')}`)
+  if (r.seo) parts.push(`## تحليل السيو\n${r.seo}`)
+  if (r.speed) parts.push(`## سرعة الموقع\n${r.speed}`)
   if (r.verdict) parts.push(`## الخلاصة\n${r.verdict}`)
   if (issues.length) {
     parts.push(`## مشاكل تقنية يجب إصلاحها\n${issues
@@ -262,16 +288,34 @@ async function db(path: string, init: RequestInit = {}) {
   return r.json()
 }
 
-async function fetchPage(url: string, ms = 7000): Promise<string | null> {
+/** صفحة اتسحبت + قياسات السحب نفسه (TTFB والحجم والضغط) — دي أساس تحليل السرعة. */
+interface FetchedPage {
+  html: string
+  ttfb_ms: number
+  total_ms: number
+  bytes: number
+  encoding: string | null
+  server: string | null
+  status: number
+}
+
+async function fetchPage(url: string, ms = 7000): Promise<FetchedPage | null> {
   const ctl = new AbortController()
   const t = setTimeout(() => ctl.abort(), ms)
+  const began = Date.now()
   try {
     const r = await fetch(url, {
       signal: ctl.signal, redirect: 'follow',
-      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; SiteAnalysisBot/1.0)', Accept: 'text/html' },
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (compatible; SiteAnalysisBot/1.0)',
+        Accept: 'text/html', 'Accept-Encoding': 'gzip, br',
+      },
     })
+    // أول بايت: الرد وصل بالهيدرز — ده اللي بيقيس سرعة السيرفر نفسه بعيدًا عن حجم الصفحة
+    const ttfb = Date.now() - began
     if (!r.ok || !r.body) { try { await r.body?.cancel() } catch { /* ignore */ } return null }
     if (!(r.headers.get('content-type') ?? '').includes('html')) { try { await r.body.cancel() } catch { /* ignore */ } return null }
+
     const reader = r.body.getReader(); const dec = new TextDecoder('utf-8', { fatal: false })
     let text = '', total = 0
     while (total < MAX_BYTES) {
@@ -279,7 +323,16 @@ async function fetchPage(url: string, ms = 7000): Promise<string | null> {
       total += value.byteLength; text += dec.decode(value, { stream: true })
     }
     try { await reader.cancel() } catch { /* ignore */ }
-    return text
+
+    return {
+      html: text,
+      ttfb_ms: ttfb,
+      total_ms: Date.now() - began,
+      bytes: total,
+      encoding: r.headers.get('content-encoding'),
+      server: r.headers.get('server'),
+      status: r.status,
+    }
   } catch { return null } finally { clearTimeout(t) }
 }
 
@@ -327,6 +380,65 @@ function marketingTags(html: string): string[] {
 }
 
 /**
+ * تحليل سرعة من الصفحة نفسها — من غير أي API مدفوع ومن غير متصفح.
+ * مش بديل عن Lighthouse، لكنه بيجاوب على الأسئلة اللي بتوقع المواقع فعلًا:
+ * السيرفر بطيء؟ الصفحة تقيلة؟ فيه سكربتات بتقفل الرسم؟ الصور مترتبة صح؟
+ * كل رقم هنا متعدود من الـ HTML، فالسيلز يقدر يقوله بثقة.
+ */
+function speedSignals(page: FetchedPage) {
+  const html = page.html
+  const head = html.slice(0, html.search(/<\/head>/i) + 1 || 40000)
+
+  const scripts = [...html.matchAll(/<script\b[^>]*>/gi)].map(m => m[0])
+  const externalScripts = scripts.filter(t => /\bsrc\s*=/i.test(t))
+  // سكربت في الـ head من غير async/defer بيوقّف رسم الصفحة لحد ما يتحمّل
+  const blockingScripts = [...head.matchAll(/<script\b[^>]*\bsrc\s*=[^>]*>/gi)]
+    .map(m => m[0]).filter(t => !/\basync\b|\bdefer\b|type\s*=\s*["']module["']/i.test(t)).length
+  const blockingStyles = [...head.matchAll(/<link\b[^>]*rel\s*=\s*["']stylesheet["'][^>]*>/gi)]
+    .map(m => m[0]).filter(t => !/\bmedia\s*=\s*["'](?:print|\(max)/i.test(t)).length
+
+  const imgs = [...html.matchAll(/<img\b[^>]*>/gi)].map(m => m[0])
+  const lazyImgs = imgs.filter(t => /loading\s*=\s*["']lazy["']/i.test(t)).length
+  // صورة من غير width/height بتخلّي الصفحة ترقص وهي بتتحمّل (CLS)
+  const sizedImgs = imgs.filter(t => /\bwidth\s*=/i.test(t) && /\bheight\s*=/i.test(t)).length
+  const modernImgs = imgs.filter(t => /\.(?:webp|avif)/i.test(t)).length
+
+  const hosts = new Set<string>()
+  for (const m of html.matchAll(/(?:src|href)\s*=\s*["']https?:\/\/([^/"'?]+)/gi)) hosts.add(m[1].toLowerCase())
+  const own = (page.html.match(/<link[^>]+rel=["']canonical["'][^>]+href=["']https?:\/\/([^/"']+)/i) ?? [])[1]
+  const thirdParty = [...hosts].filter(h => !own || !h.endsWith(own.replace(/^www\./, '')))
+
+  const fonts = new Set<string>()
+  for (const m of html.matchAll(/https?:\/\/[^"'\s>]+\.(?:woff2?|ttf|otf)/gi)) fonts.add(m[0])
+  const googleFonts = /fonts\.googleapis\.com|fonts\.gstatic\.com/i.test(html)
+
+  const inlineStyleBytes = [...html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)]
+    .reduce((n, m) => n + m[1].length, 0)
+
+  return {
+    ttfb_ms: page.ttfb_ms,
+    total_ms: page.total_ms,
+    page_kb: Math.round(page.bytes / 1024),
+    compressed: Boolean(page.encoding),
+    compression: page.encoding,
+    server: page.server,
+    scripts_total: scripts.length,
+    scripts_external: externalScripts.length,
+    scripts_blocking_render: blockingScripts,
+    stylesheets_blocking_render: blockingStyles,
+    inline_css_kb: Math.round(inlineStyleBytes / 1024),
+    images_total: imgs.length,
+    images_lazy: lazyImgs,
+    images_with_dimensions: sizedImgs,
+    images_modern_format: modernImgs,
+    third_party_hosts: thirdParty.length,
+    third_party_examples: thirdParty.slice(0, 6),
+    font_files: fonts.size,
+    uses_google_fonts: googleFonts,
+  }
+}
+
+/**
  * إشارات السيو اللي نقدر نقيسها من صفحة واحدة من غير أي API مدفوع.
  * دي اللي بتخلّي التقرير مقنع: أرقام محدّدة («١٨ صورة من ٢٤ من غير نص بديل»)
  * بدل كلام عام. كل رقم هنا مقروء من الـ HTML، مفيش ولا تخمين.
@@ -340,6 +452,15 @@ function seoSignals(html: string) {
   const title = html.match(/<title[^>]*>([\s\S]{1,300}?)<\/title>/i)?.[1]?.trim() ?? ''
   const desc = html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']{1,400})/i)?.[1]?.trim() ?? ''
 
+  // روابط داخلية مقابل خارجية: الربط الداخلي هو اللي بيوزّع قوة الصفحات على بعضها
+  let internal = 0, external = 0
+  for (const m of html.matchAll(/<a\b[^>]*href\s*=\s*["']([^"']+)["']/gi)) {
+    const href = m[1]
+    if (/^(?:#|mailto:|tel:|javascript:)/i.test(href)) continue
+    if (/^https?:\/\//i.test(href)) external++
+    else internal++
+  }
+
   return {
     title_length: title.length,
     description_length: desc.length,
@@ -352,9 +473,17 @@ function seoSignals(html: string) {
     has_schema: schemaTypes.length > 0,
     schema_types: [...new Set(schemaTypes)].slice(0, 8),
     has_open_graph: /property=["']og:/i.test(html),
+    has_twitter_card: /name=["']twitter:card["']/i.test(html),
     has_canonical: /rel=["']canonical["']/i.test(html),
     has_hreflang: /rel=["']alternate["'][^>]+hreflang/i.test(html),
     words_on_page: text.split(/\s+/).filter(w => w.length > 1).length,
+    // موبايل: من غير viewport الموقع بيتعرض مصغّر على الموبايل، وده بيضرب الترتيب
+    has_viewport: /name=["']viewport["']/i.test(html),
+    has_favicon: /rel=["'][^"']*icon["']/i.test(html),
+    // noindex بيمنع جوجل من فهرسة الصفحة أصلاً — أخطر حاجة ممكن تلاقيها
+    blocks_indexing: /<meta[^>]+name=["']robots["'][^>]+content=["'][^"']*noindex/i.test(html),
+    internal_links: internal,
+    external_links: external,
   }
 }
 
@@ -466,7 +595,7 @@ Deno.serve(async (req) => {
 
     if (host) {
       const started = Date.now()
-      const [html, age, robots, sitemap] = await Promise.all([
+      const [page, age, robots, sitemap] = await Promise.all([
         fetchPage(`https://${host}/`),
         domainAge(host),
         headOk(`https://${host}/robots.txt`),
@@ -474,7 +603,8 @@ Deno.serve(async (req) => {
       ])
       facts.load_ms = Date.now() - started
       facts.domain = { host, ...(age ?? { age_years: null, note: 'مافيش بيانات RDAP للدومين ده' }) }
-      if (html) {
+      if (page) {
+        const html = page.html
         facts.site_reachable = true
         facts.platform = detectPlatform(html, host)
         facts.social = socialLinks(html)
@@ -482,6 +612,7 @@ Deno.serve(async (req) => {
         facts.marketing_tags = marketingTags(html)
         facts.meta = meta(html)
         facts.seo = { ...seoSignals(html), has_robots_txt: robots, has_sitemap_xml: sitemap }
+        facts.speed = speedSignals(page)
         facts.trust = trustSignals(html)
         facts.html_bytes = html.length
       } else {
@@ -518,6 +649,8 @@ Deno.serve(async (req) => {
   "summary": "فقرة الملخص التنفيذي. ابدأ بالحقيقي الكويس في الموقع، واقفل بجملة إن المشكلة مش في المنتج ولا في الموقع. استخدم **نجمتين** حوالين الكلمة المهمة بس.",
   "works": ["٣ لـ ٥ حاجات شغالة فعلًا، كل واحدة سطر قصير"],
   "fails": ["٣ لـ ٥ حاجات ناقصة أو مش شغالة، كل واحدة سطر قصير"],
+  "seo": "فقرة تحليل السيو بالأرقام اللي في البيانات.",
+  "speed": "فقرة تحليل سرعة الموقع بالأرقام اللي في البيانات.",
   "verdict": "فقرة الخلاصة: إيه السقف الحالي للنمو، وإيه اللي لو اتعمل هيفكّه.",
   "issues": [{ "title": "اسم المشكلة التقنية", "detail": "شرح بالأرقام اللي في البيانات" }],
   "recommendations": [{ "title": "التوصية في كلمتين أو تلاتة", "detail": "ليه، في سطر أو سطرين" }],
@@ -525,7 +658,9 @@ Deno.serve(async (req) => {
 }
 
 شروط المحتوى:
-- "issues": ٣ لـ ٥ مشاكل تقنية محدّدة **بأرقام من البيانات** (صور من غير نص بديل، طول وصف الصفحة، H1، Schema، sitemap، robots، زمن التحميل). دي اللي بتثبت إن اللي كاتب التقرير فاحص فعلًا.
+- "seo": فقرة تحليل سيو: فهرسة (robots/sitemap/noindex/canonical)، العناوين (title وH1 وH2)، وصف الصفحة، الصور والنص البديل، البيانات المنظّمة (Schema)، الربط الداخلي، وجاهزية الموبايل (viewport). قول الكويس والوحش بالأرقام.
+- "speed": فقرة تحليل سرعة: زمن أول بايت (ttfb_ms = سرعة السيرفر)، حجم الصفحة، الضغط، السكربتات اللي بتوقف الرسم، الصور (lazy loading وأبعاد محدّدة وصيغ حديثة)، وعدد النطاقات الخارجية. اربط كل رقم بأثره على الزائر والترتيب — مش مجرد سرد.
+- "issues": ٣ لـ ٥ مشاكل تقنية محدّدة **بأرقام من البيانات** (صور من غير نص بديل، طول وصف الصفحة، H1، Schema، sitemap، robots، سكربتات بتوقف الرسم، زمن أول بايت). دي اللي بتثبت إن اللي كاتب التقرير فاحص فعلًا.
 - "recommendations": ٤ لـ ٦ توصيات مرتّبة بالأولوية، الأهم الأول.
 - "fails": سمّي اللي غايب بالاسم — منصات سوشيال مش موجودة، إثبات اجتماعي (آراء عملاء، شعارات، دراسات حالة)، مدونة، أسئلة شائعة.
 

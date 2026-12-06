@@ -226,6 +226,9 @@ function ReportView({ r }: { r: ReportSections }) {
         </>
       ) : null}
 
+      {r.seo && (<><Head>{t('SEO analysis')}</Head><p className="mb-2">{r.seo}</p></>)}
+      {r.speed && (<><Head>{t('Site speed')}</Head><p className="mb-2">{r.speed}</p></>)}
+
       {r.verdict && (
         <p className="mb-2 border-s-2 border-[#dfff03] bg-[#141601] p-2">
           <span className="font-semibold text-white">{t('Bottom line')}: </span>{r.verdict}

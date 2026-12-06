@@ -279,6 +279,10 @@ export async function loadMeetingsPage(options: {
 
   /** "Upcoming": not attended yet and still Scheduled / Rescheduled (soonest first). */
   upcoming?: boolean
+
+  /** Free text over the 056 snapshot (client name / phone / code) — in the database, so it
+   *  searches every page and not only the one on screen. */
+  search?: string
 }): Promise<LoadResult<Meeting[]>> {
   let query = supabase
 
@@ -307,6 +311,13 @@ export async function loadMeetingsPage(options: {
 
   if (options.proposedAfter)
     query = query.gte("proposed_date", options.proposedAfter)
+
+  const term = (options.search ?? "").replace(/[%,()]/g, " ").trim()
+
+  if (term)
+    query = query.or(
+      `lead_name.ilike.%${term}%,lead_phone.ilike.%${term}%,client_code.ilike.%${term}%`,
+    )
 
   const from = options.page * options.pageSize
 

@@ -113,6 +113,8 @@ export default function SalesDashboard({ userId, role = "sales" }: Props) {
   const [tab, setTab] = useState<"requests" | "upcoming" | "all">("requests")
 
   const [search, setSearch] = useState("")
+  // Searching in the database, so it finds a client on any page — not just the 20 on screen
+  const [debouncedSearch, setDebouncedSearch] = useState("")
 
   const [outcomeFilter, setOutcomeFilter] = useState<MeetingOutcome | "">("")
 
@@ -216,6 +218,8 @@ export default function SalesDashboard({ userId, role = "sales" }: Props) {
         upcoming: tab === "upcoming",
 
         outcome: tab === "all" ? outcomeFilter || undefined : undefined,
+
+        search: debouncedSearch,
       }),
 
       loadMeetingRequestsPage({
@@ -289,7 +293,16 @@ export default function SalesDashboard({ userId, role = "sales" }: Props) {
 
   useEffect(() => {
     loadDashboard()
-  }, [page, requestPage, userId, refreshVersion, tab, outcomeFilter])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page, requestPage, userId, refreshVersion, tab, outcomeFilter, debouncedSearch])
+
+  // Wait 300ms after typing, then query; a new search starts again from the first page
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(search), 300)
+    return () => clearTimeout(timer)
+  }, [search])
+
+  useEffect(() => { setPage(0) }, [debouncedSearch])
 
   useRealtimeRefresh(["meetings", "meeting_requests"], () =>
     setRefreshVersion((version) => version + 1),
@@ -557,16 +570,8 @@ export default function SalesDashboard({ userId, role = "sales" }: Props) {
   const contactSummary = useContactSummary(meetings.map((m) => m.leadId))
   const [contactStatsKey, setContactStatsKey] = useState(0)
 
-  const displayed = meetings.filter((meeting) => {
-    const query = search.trim().toLowerCase()
-
-    return (
-      !query ||
-      meeting.leadName.toLowerCase().includes(query) ||
-      meeting.leadPhone.includes(query) ||
-      meeting.clientCode.toLowerCase().includes(query)
-    )
-  })
+  // The search ran in the database over every page, so these rows are already the result.
+  const displayed = meetings
 
   return (
     <div className="p-6 space-y-6">

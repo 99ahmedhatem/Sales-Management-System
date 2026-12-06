@@ -67,6 +67,12 @@ const QUEUE_COLUMNS =
   "id, customer_number, website, website_status, website_status_source, phone_source, quantity, client_code, name, phone, company, region, source, is_salla_store, data_quality, status, assigned_to, notes, callback_date, free_trial_end_date, needs_meeting, created_at, updated_at, " +
   CONTACT_COLUMNS
 
+/** The three closing statuses: a client with one of them has left the active queue. */
+const DONE_STATUSES = ["Subscribed", "Converted", "Did Not Subscribe"]
+
+/** A uuid no row has, for a filter that must match nothing. */
+const NO_ROW_ID = "00000000-0000-0000-0000-000000000000"
+
 const ROLE_REGION_OPTIONS = [
   { value: "", label: "All Countries" },
   { value: "Saudi Arabia", label: "Saudi Arabia" },
@@ -174,7 +180,82 @@ export default function TelesalesDashboard({ userId, role = "telesales" }: Props
   const contactF = useContactFilters()
   const [contactState, setContactState] = useState<Record<string, ContactState>>({})
 
+  // The list filters. They run in the database (like the manager's list), so they sift the
+  // whole queue and not just the 100 rows of the page on screen.
+  const [search, setSearch] = useState("")
+  const [debouncedSearch, setDebouncedSearch] = useState("")
+  const [statusFilter, setStatusFilter] = useState("")
+  const [countryFilter, setCountryFilter] = useState("")
+  const [typeFilter, setTypeFilter] = useState("")
+  const [qualityFilter, setQualityFilter] = useState("")
+  const [phoneFilter, setPhoneFilter] = useState("")
+  const [needsMeetingFilter, setNeedsMeetingFilter] = useState("")
+  // "تواصلت" marks (070)
+  const [contactFilter, setContactFilter] = useState("")
+  const [tab, setTab] = useState<"queue" | "done">("queue")
+
+  // How many clients match the filters in each tab, over the whole queue
+  const [activeCount, setActiveCount] = useState(0)
+  const [doneCount, setDoneCount] = useState(0)
+
   const pageSize = 100
+
+  // Wait 300ms after typing before querying the database
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(search), 300)
+    return () => clearTimeout(timer)
+  }, [search])
+
+  /**
+   * Every list filter, in the database. `myContactIds` is null unless the "تواصلت" filter
+   * is on — those marks live in `lead_contacts` (070), not on the leads row.
+   */
+  const applyQueueFilters = (
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    query: any,
+    myContactIds: string[] | null,
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  ): any => {
+    let q = query.eq("assigned_to", userId)
+    const s = debouncedSearch.replace(/[%,()]/g, " ").trim()
+    if (s) q = q.or(`name.ilike.%${s}%,phone.ilike.%${s}%,company.ilike.%${s}%`)
+    if (statusFilter) q = q.eq("status", statusFilter)
+    if (countryFilter) q = q.eq("region", countryFilter)
+    if (typeFilter) q = q.eq("is_salla_store", typeFilter === "salla")
+    if (qualityFilter) q = q.eq("data_quality", qualityFilter)
+    if (phoneFilter === "has") q = q.not("phone", "is", null)
+    if (phoneFilter === "missing") q = q.is("phone", null)
+    if (needsMeetingFilter) q = q.eq("needs_meeting", true)
+    if (myContactIds) {
+      // No marks at all: "contacted" matches nothing, "not contacted" matches everything.
+      if (contactFilter === "yes") q = q.in("id", myContactIds.length ? myContactIds : [NO_ROW_ID])
+      else if (myContactIds.length) q = q.not("id", "in", `(${myContactIds.join(",")})`)
+    }
+    return applyContactFilters(q, contactF.filters)
+  }
+
+  /** Active = still being worked; Completed = one of the three closing statuses. */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const applyTab = (query: any, which: "queue" | "done") =>
+    which === "done"
+      ? query.in("status", DONE_STATUSES)
+      : query.not("status", "in", `(${DONE_STATUSES.map((s) => `"${s}"`).join(",")})`)
+
+  const filtersKey = [
+    debouncedSearch,
+    statusFilter,
+    countryFilter,
+    typeFilter,
+    qualityFilter,
+    phoneFilter,
+    needsMeetingFilter,
+    contactFilter,
+    tab,
+    contactF.key,
+  ].join("|")
+
+  // A changed filter means a different set of rows: start again from the first page.
+  useEffect(() => { setPage(0) }, [filtersKey])
 
   useEffect(() => {
     async function loadQueue() {
@@ -182,20 +263,37 @@ export default function TelesalesDashboard({ userId, role = "telesales" }: Props
 
       setLoadError("")
 
-      // `as any`: the filter helper is generic over the query builder, and Supabase's own
-      // row types go "excessively deep" if it keeps inferring through it (same as AdminLeads).
-      const leadQuery = applyContactFilters(
-        supabase
-          .from("leads")
-          .select(QUEUE_COLUMNS, { count: "exact" })
-          .eq("assigned_to", userId) as any, // eslint-disable-line @typescript-eslint/no-explicit-any
-        contactF.filters,
+      // The "تواصلت" marks (070) live in their own table, so the filter needs their ids first.
+      const myContactIds = contactFilter
+        ? [...(await loadAllMyContactIds(userId))]
+        : null
+
+      // `as any`: the filter helpers are generic over the query builder, and Supabase's own
+      // row types go "excessively deep" if it keeps inferring through them (same as AdminLeads).
+      const leadQuery = applyTab(
+        applyQueueFilters(
+          supabase
+            .from("leads")
+            .select(QUEUE_COLUMNS, { count: "exact" }) as any, // eslint-disable-line @typescript-eslint/no-explicit-any
+          myContactIds,
+        ),
+        tab,
       )
         .order("created_at", { ascending: false })
         .order("id", { ascending: false })
         .range(page * pageSize, (page + 1) * pageSize - 1)
 
-      const [userRes, leadRes, callCountRes, workedRes] = await Promise.all([
+      // The tab labels and the "Active Queue" card count the whole filtered queue, not the page.
+      const tabCount = (which: "queue" | "done") =>
+        applyTab(
+          applyQueueFilters(
+            supabase.from("leads").select("id", { count: "exact", head: true }) as any, // eslint-disable-line @typescript-eslint/no-explicit-any
+            myContactIds,
+          ),
+          which,
+        )
+
+      const [userRes, leadRes, callCountRes, workedRes, activeRes, doneRes] = await Promise.all([
         supabase
           .from("users")
           .select(
@@ -214,7 +312,14 @@ export default function TelesalesDashboard({ userId, role = "telesales" }: Props
           p_user_ids: [userId],
           p_activity_types: ["call"],
         }),
+
+        tabCount("queue"),
+
+        tabCount("done"),
       ])
+
+      setActiveCount(activeRes.count ?? 0)
+      setDoneCount(doneRes.count ?? 0)
 
       if (userRes.error || leadRes.error || callCountRes.error || workedRes.error) {
         setLoadError(
@@ -343,41 +448,14 @@ export default function TelesalesDashboard({ userId, role = "telesales" }: Props
     }
 
     loadQueue()
-  }, [userId, page, refreshVersion, contactF.key])
-
-  // A changed filter means a different set of rows: start again from the first page.
-  useEffect(() => { setPage(0) }, [contactF.key])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId, page, refreshVersion, filtersKey])
 
   useRealtimeRefresh(["leads", "users", "meeting_requests"], () =>
     setRefreshVersion((version) => version + 1),
   )
 
-  const activeLeads = leads.filter(
-    (l) => !["Subscribed", "Converted", "Did Not Subscribe"].includes(l.status),
-  )
-
-  const doneLeads = leads.filter((l) =>
-    ["Subscribed", "Converted", "Did Not Subscribe"].includes(l.status),
-  )
-
-  const [search, setSearch] = useState("")
-
-  const [statusFilter, setStatusFilter] = useState("")
-
-  const [countryFilter, setCountryFilter] = useState("")
-
-  const [typeFilter, setTypeFilter] = useState("")
-
-  const [qualityFilter, setQualityFilter] = useState("")
-
-  const [phoneFilter, setPhoneFilter] = useState("")
-
-  const [needsMeetingFilter, setNeedsMeetingFilter] = useState("")
-  // "تواصلت" marks (070)
-  const [contactFilter, setContactFilter] = useState("")
   const [contactStatsKey, setContactStatsKey] = useState(0)
-
-  const [tab, setTab] = useState<"queue" | "done">("queue")
 
   // Modals
 
@@ -581,21 +659,9 @@ export default function TelesalesDashboard({ userId, role = "telesales" }: Props
 
   const { contacted, toggle } = useMyContacts(userId, leads.map((l) => l.id))
 
-  const filtered = (tab === "queue" ? activeLeads : doneLeads).filter((l) => {
-    const q = search.toLowerCase()
-
-    return (
-      (!q || l.name.toLowerCase().includes(q) || l.phone.includes(q)) &&
-      (!statusFilter || l.status === statusFilter) &&
-      (!countryFilter || l.region === countryFilter) &&
-      (!typeFilter ||
-        (typeFilter === "salla" ? l.isSallaStore : !l.isSallaStore)) &&
-      (!qualityFilter || l.dataQuality === qualityFilter) &&
-      (!phoneFilter || (phoneFilter === "has" ? Boolean(l.phone) : !l.phone)) &&
-      (!needsMeetingFilter || l.needsMeeting) &&
-      (!contactFilter || (contactFilter === "yes") === Boolean(contacted[l.id]))
-    )
-  })
+  // Everything above already ran in the database over the whole queue: the rows we hold
+  // are this page of the result. Filtering them again here would only hide rows twice.
+  const filtered = leads
 
   // Header checkbox: the rows shown on this page only
   const allShownSelected =
@@ -630,43 +696,19 @@ export default function TelesalesDashboard({ userId, role = "telesales" }: Props
 
   /** All my leads that match the current tab + filters, newest first (same conditions as the table). */
   const loadFilteredRows = async (columns: string) => {
-    const data = await fetchAllPages((from, to) =>
-      applyContactFilters(
-        supabase.from("leads").select(columns).eq("assigned_to", userId),
-        contactF.filters,
+    const myContactIds = contactFilter ? [...(await loadAllMyContactIds(userId))] : null
+
+    // The same conditions as the table, in the database — one builder, so the two can't drift.
+    return fetchAllPages((from, to) =>
+      applyTab(
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        applyQueueFilters(supabase.from("leads").select(columns) as any, myContactIds),
+        tab,
       )
         .order("created_at", { ascending: false })
         .order("id", { ascending: false })
         .range(from, to),
     )
-
-    const searchQuery = search.toLowerCase()
-
-    const contactIds = contactFilter ? await loadAllMyContactIds(userId) : null
-
-    return data.filter((row) => {
-      const isDone = ["Subscribed", "Converted", "Did Not Subscribe"].includes(
-        row.status,
-      )
-
-      return (
-        (tab === "done" ? isDone : !isDone) &&
-        (!searchQuery ||
-          String(row.name ?? "")
-            .toLowerCase()
-            .includes(searchQuery) ||
-          String(row.phone ?? "").includes(searchQuery)) &&
-        (!statusFilter || row.status === statusFilter) &&
-        (!countryFilter || row.region === countryFilter) &&
-        (!typeFilter ||
-          (typeFilter === "salla" ? row.is_salla_store : !row.is_salla_store)) &&
-        (!qualityFilter || row.data_quality === qualityFilter) &&
-        (!phoneFilter ||
-          (phoneFilter === "has" ? Boolean(row.phone) : !row.phone)) &&
-        (!needsMeetingFilter || row.needs_meeting) &&
-        (!contactIds || (contactFilter === "yes") === contactIds.has(row.id))
-      )
-    })
   }
 
   /** "Select first N": n larger than the filter results = all of them. */
@@ -940,7 +982,7 @@ export default function TelesalesDashboard({ userId, role = "telesales" }: Props
         />
         <KpiCard
           label="Active Queue"
-          value={activeLeads.length}
+          value={activeCount}
           sub="Leads to contact"
         />
         <KpiCard
@@ -1006,9 +1048,9 @@ export default function TelesalesDashboard({ userId, role = "telesales" }: Props
       {/* Tabs */}
       <div className="flex gap-1 bg-[#1a1a1a] rounded-lg p-1 w-fit">
         {([
-          { key: "queue", label: t("Active ({n})", { n: activeLeads.length }) },
+          { key: "queue", label: t("Active ({n})", { n: activeCount }) },
 
-          { key: "done", label: t("Completed ({n})", { n: doneLeads.length }) },
+          { key: "done", label: t("Completed ({n})", { n: doneCount }) },
         ] as const).map((tabItem) => (
           <button
             key={tabItem.key}

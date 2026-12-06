@@ -379,6 +379,16 @@ const packagesNavItem: NavItem = {
   ),
 }
 
+const followUpsNavItem: NavItem = {
+  key: "followups",
+  label: "Follow-ups",
+  icon: (
+    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+    </svg>
+  ),
+}
+
 const teamNavItem: NavItem = {
   key: "team",
   label: "Team performance",
@@ -475,15 +485,15 @@ export default function AppShell({ role, userId, onLogout, children }: Props) {
 
   const allNav =
     role === "manager"
-      ? [...roleNav, myQueueNavItem, myMeetingsNavItem, teamNavItem, packagesNavItem, profileNavItem]
+      ? [...roleNav, myQueueNavItem, myMeetingsNavItem, followUpsNavItem, teamNavItem, packagesNavItem, profileNavItem]
       : role === "admin"
-        ? [...roleNav, myQueueNavItem, myMeetingsNavItem, teamNavItem, packagesNavItem, whatsappNavItem, discoveryNavItem, permissionsNavItem, profileNavItem]
+        ? [...roleNav, myQueueNavItem, myMeetingsNavItem, followUpsNavItem, teamNavItem, packagesNavItem, whatsappNavItem, discoveryNavItem, permissionsNavItem, profileNavItem]
         : role === "telesales"
-          ? [...roleNav, myMeetingsNavItem, earningsNavItem, packagesNavItem, profileNavItem]
+          ? [...roleNav, myMeetingsNavItem, followUpsNavItem, earningsNavItem, packagesNavItem, profileNavItem]
           : role === "sales_telesales"
             ? // Sales + telesales (065): the telesales queue + the sales meetings and contracts
-              [...telesalesNav, ...salesNav, earningsNavItem, packagesNavItem, profileNavItem]
-            : [...roleNav, earningsNavItem, packagesNavItem, profileNavItem]
+              [...telesalesNav, ...salesNav, followUpsNavItem, earningsNavItem, packagesNavItem, profileNavItem]
+            : [...roleNav, followUpsNavItem, earningsNavItem, packagesNavItem, profileNavItem]
 
   // Packages: admin manages them (packages.manage); other roles get a read-only list (packages.view, 047).
   const nav = allNav.filter((item) => {

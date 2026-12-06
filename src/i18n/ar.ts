@@ -1386,6 +1386,8 @@ export const ar: Record<string, string> = {
   "Replied or not": "رد ولا لأ",
   "Replied": "رد",
   "No reply": "مردش",
+  "Contact": "التواصل",
+  "Not contacted": "مفيش تواصل",
   "Interest: any": "الاهتمام: الكل",
   "Not interested": "مش مهتم",
   "Not decided yet": "لسه",

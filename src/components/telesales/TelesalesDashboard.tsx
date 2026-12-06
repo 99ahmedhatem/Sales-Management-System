@@ -53,6 +53,17 @@ import { ClientLink } from "../shared/AppOverlays"
 import { usePermissions } from "../../hooks/usePermissions"
 import { loadAllMyContactIds, useMyContacts } from "../../hooks/useMyContacts"
 import { CONTACT_FILTER_OPTIONS, ContactStats, ContactedToggle } from "../shared/Contacted"
+import { CONTACT_COLUMNS, applyContactFilters } from "../shared/contactFilters"
+import { ContactFilterBar, useContactFilters } from "../shared/ContactFilterBar"
+import { ContactCell, ContactState, contactStateFromRow } from "../shared/ContactTracking"
+
+/** A row of the queue query. Loose on purpose — see the `as any` note where it is built. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type QueueRow = { id: string } & Record<string, any>
+
+const QUEUE_COLUMNS =
+  "id, customer_number, website, website_status, website_status_source, phone_source, quantity, client_code, name, phone, company, region, source, is_salla_store, data_quality, status, assigned_to, notes, callback_date, free_trial_end_date, needs_meeting, created_at, updated_at, " +
+  CONTACT_COLUMNS
 
 const ROLE_REGION_OPTIONS = [
   { value: "", label: "All Countries" },
@@ -156,6 +167,11 @@ export default function TelesalesDashboard({ userId, role = "telesales" }: Props
   // Selected clients for the Excel export; kept across pages, emptied only by "Clear selection"
   const [selected, setSelected] = useState<string[]>([])
 
+  // Contact tracking (073): the five filters run in the database, and the row state lives
+  // in its own map so the shared Lead type stays untouched.
+  const contactF = useContactFilters()
+  const [contactState, setContactState] = useState<Record<string, ContactState>>({})
+
   const pageSize = 100
 
   useEffect(() => {
@@ -164,6 +180,19 @@ export default function TelesalesDashboard({ userId, role = "telesales" }: Props
 
       setLoadError("")
 
+      // `as any`: the filter helper is generic over the query builder, and Supabase's own
+      // row types go "excessively deep" if it keeps inferring through it (same as AdminLeads).
+      const leadQuery = applyContactFilters(
+        supabase
+          .from("leads")
+          .select(QUEUE_COLUMNS, { count: "exact" })
+          .eq("assigned_to", userId) as any, // eslint-disable-line @typescript-eslint/no-explicit-any
+        contactF.filters,
+      )
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
+        .range(page * pageSize, (page + 1) * pageSize - 1)
+
       const [userRes, leadRes, callCountRes, workedRes] = await Promise.all([
         supabase
           .from("users")
@@ -171,16 +200,7 @@ export default function TelesalesDashboard({ userId, role = "telesales" }: Props
             "id, username, full_name, role, status, email, manager_id, last_login",
           ),
 
-        supabase
-          .from("leads")
-          .select(
-            "id, customer_number, website, website_status, website_status_source, phone_source, quantity, client_code, name, phone, company, region, source, is_salla_store, data_quality, status, assigned_to, notes, callback_date, free_trial_end_date, needs_meeting, created_at, updated_at",
-            { count: "exact" },
-          )
-          .eq("assigned_to", userId)
-          .order("created_at", { ascending: false })
-          .order("id", { ascending: false })
-          .range(page * pageSize, (page + 1) * pageSize - 1),
+        leadQuery,
 
         supabase
           .from("activity_logs")
@@ -224,7 +244,7 @@ export default function TelesalesDashboard({ userId, role = "telesales" }: Props
         )
 
         setLeads(
-          (leadRes.data ?? []).map((row) => ({
+          (leadRes.data ?? []).map((row: QueueRow) => ({
             id: row.id,
 
             customerNumber: row.customer_number ?? undefined,
@@ -273,13 +293,19 @@ export default function TelesalesDashboard({ userId, role = "telesales" }: Props
           })),
         )
 
+        setContactState(
+          Object.fromEntries(
+            (leadRes.data ?? []).map((row: QueueRow) => [row.id, contactStateFromRow(row)]),
+          ),
+        )
+
         setTotalLeads(leadRes.count ?? 0)
 
         setCallCount(callCountRes.count ?? 0)
 
         setWorkedClientCount(Number(workedRes.data ?? 0))
 
-        const leadIds = (leadRes.data ?? []).map((row) => row.id)
+        const leadIds = (leadRes.data ?? []).map((row: QueueRow) => row.id)
 
         if (leadIds.length === 0) {
           setMeetingRequests([])
@@ -315,7 +341,10 @@ export default function TelesalesDashboard({ userId, role = "telesales" }: Props
     }
 
     loadQueue()
-  }, [userId, page, refreshVersion])
+  }, [userId, page, refreshVersion, contactF.key])
+
+  // A changed filter means a different set of rows: start again from the first page.
+  useEffect(() => { setPage(0) }, [contactF.key])
 
   useRealtimeRefresh(["leads", "users", "meeting_requests"], () =>
     setRefreshVersion((version) => version + 1),
@@ -600,10 +629,10 @@ export default function TelesalesDashboard({ userId, role = "telesales" }: Props
   /** All my leads that match the current tab + filters, newest first (same conditions as the table). */
   const loadFilteredRows = async (columns: string) => {
     const data = await fetchAllPages((from, to) =>
-      supabase
-        .from("leads")
-        .select(columns)
-        .eq("assigned_to", userId)
+      applyContactFilters(
+        supabase.from("leads").select(columns).eq("assigned_to", userId),
+        contactF.filters,
+      )
         .order("created_at", { ascending: false })
         .order("id", { ascending: false })
         .range(from, to),
@@ -1050,6 +1079,7 @@ export default function TelesalesDashboard({ userId, role = "telesales" }: Props
           options={CONTACT_FILTER_OPTIONS}
           className="w-44"
         />
+        <ContactFilterBar filters={contactF.filters} onChange={contactF.set} />
         {/* Excel export is admin-only (admins open this queue as "My queue") */}
         {role === "admin" && (
           <Button
@@ -1083,6 +1113,7 @@ export default function TelesalesDashboard({ userId, role = "telesales" }: Props
             "Code",
             "Lead",
             "Contacted",
+            "Contact",
             "Phone",
             "Website",
             "Website Status",
@@ -1104,7 +1135,7 @@ export default function TelesalesDashboard({ userId, role = "telesales" }: Props
                   className="accent-[#dfff03]"
                 />
               </td>
-              <td colSpan={12} />
+              <td colSpan={13} />
             </tr>
           )}
           {filtered.map((lead) => (
@@ -1160,6 +1191,17 @@ export default function TelesalesDashboard({ userId, role = "telesales" }: Props
                 <ContactedToggle
                   on={Boolean(contacted[lead.id])}
                   onToggle={() => void toggle(lead.id).then((r) => { if (r !== null) setContactStatsKey((k) => k + 1) })}
+                />
+              </Td>
+              <Td>
+                <ContactCell
+                  state={contactState[lead.id] ?? { id: lead.id }}
+                  onChanged={(patch) =>
+                    setContactState((cur) => ({
+                      ...cur,
+                      [lead.id]: { ...(cur[lead.id] ?? { id: lead.id }), ...patch },
+                    }))
+                  }
                 />
               </Td>
               <Td>

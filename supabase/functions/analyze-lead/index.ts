@@ -25,7 +25,7 @@ async function callGemini(model: string, prompt: string, signal?: AbortSignal): 
     body: JSON.stringify({
       contents: [{ parts: [{ text: prompt }] }],
       // JSON mode: التقرير بيترسم من حقول ثابتة، فأي انحراف في تنسيق الموديل كان بيكسر الشكل.
-      generationConfig: { maxOutputTokens: 2500, temperature: 0.3, responseMimeType: 'application/json' },
+      generationConfig: { maxOutputTokens: 2000, temperature: 0.3, responseMimeType: 'application/json' },
     }),
   })
 }
@@ -54,18 +54,32 @@ async function pickLiveFlashModel(): Promise<string | null> {
   } catch { return null }
 }
 
+/**
+ * قياس نداء الموديل: الاسم، طول البرومبت، وقت كل محاولة وحالتها. بيتحفظ في
+ * `facts.model_trace` مع كل تقرير — عشان لما التقرير يبقى بطيء نبص على رقم بدل ما نخمّن.
+ */
+export const modelTrace: Record<string, unknown> = {}
+
 /** يكتب التقرير بـ Gemini. بيرمي استثناء بنص الخطأ عشان يتسجّل في lead_reports.error. */
 async function writeWithGemini(prompt: string, signal?: AbortSignal): Promise<string> {
   const sleep = (ms: number) => new Promise(res => setTimeout(res, ms))
+  const began = Date.now()
   let used = GEMINI_MODEL
   let r: Response | null = null
   let lastNote = ''
+  let tries = 0
+  modelTrace.provider = 'gemini'
+  modelTrace.prompt_chars = prompt.length
 
   // 404 = الاسم اتشال → نسأل جوجل عن المتاح.  429/503 = الموديل مزنوق دلوقتي
   // ("high demand ... try again later") → استنى وجرّب تاني. الاتنين مش سبب لفشل
   // التقرير: الأول بيتحل بالاسم الصح والتاني بيعدي لوحده بعد ثواني.
   for (let attempt = 1; attempt <= 2; attempt++) {
+    tries = attempt
+    const callBegan = Date.now()
     r = await callGemini(used, prompt, signal)
+    modelTrace[`attempt_${attempt}_ms`] = Date.now() - callBegan
+    modelTrace[`attempt_${attempt}_status`] = r.status
     if (r.ok) break
 
     const body = (await r.text()).slice(0, 200)
@@ -84,8 +98,12 @@ async function writeWithGemini(prompt: string, signal?: AbortSignal): Promise<st
     break
   }
 
+  modelTrace.model = used
+  modelTrace.attempts = tries
+  modelTrace.total_ms = Date.now() - began
   if (!r || !r.ok) throw new Error(`Gemini (${used}): ${lastNote}`)
   const j = await r.json()
+  modelTrace.read_ms = Date.now() - began
   const parts = j?.candidates?.[0]?.content?.parts ?? []
   const text = parts.map((p: { text?: string }) => p.text ?? '').join('\n').trim()
   if (!text) throw new Error(`Gemini (${used}): رد فاضي ${JSON.stringify(j).slice(0, 300)}`)
@@ -182,7 +200,7 @@ function renderMarkdown(r: Record<string, unknown>): string {
 const MAX_BYTES = 500_000
 
 /** أقصى وقت نستناه الموديل. أقل من حد الفنكشن بفارق كبير عشان نضمن إننا نكتب النتيجة. */
-const MODEL_BUDGET_MS = 60_000
+const MODEL_BUDGET_MS = 110_000
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -529,6 +547,8 @@ ${JSON.stringify(promptFacts, null, 2)}`
     } finally {
       clearTimeout(modelTimer)
     }
+
+    facts.model_trace = modelTrace
 
     await db(`lead_reports?id=eq.${reportId}`, {
       method: 'PATCH',

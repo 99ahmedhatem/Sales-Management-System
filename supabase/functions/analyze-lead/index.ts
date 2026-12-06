@@ -2,7 +2,8 @@
 // ⚠ منشورة بـ verify_jwt: false عن قصد، زي check-websites: لو البوابة هي اللي بتتحقق من التوكن،
 // بترفض الـ preflight (OPTIONS) اللي المتصفح بيبعتُه من غير Authorization، والنتيجة
 // "Failed to send a request to the Edge Function" من غير ما الكود يشتغل أصلاً.
-// التحقق بقى جوه الفنكشن (callerId + صاحب التقرير) — مفيش أي تنازل عن الأمان.
+// التحقق بقى جوه الفنكشن: claim_lead_report بتوكن المستخدم، والقاعدة نفسها (can_view_lead)
+// في الداتابيز — مفيش أي تنازل عن الأمان.
 // الفلو: request_lead_report(p_lead) → invoke('analyze-lead', { report_id }) → get_lead_report(p_lead)
 // الصياغة: GEMINI_API_KEY (مجاني، الأول) أو ANTHROPIC_API_KEY (مدفوع). من غيرهم التقرير
 // بيطلع بالحقائق المجمّعة بس — جمع الحقائق نفسه مابيحتاجش أي مفتاح.
@@ -111,16 +112,19 @@ const cors = {
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json' } })
 
-/** مين بيستدعي الفنكشن؟ بنسأل Auth بالتوكن بتاعه. null = توكن مش صالح. */
-async function callerId(req: Request): Promise<string | null> {
-  const auth = req.headers.get('Authorization') ?? ''
-  if (!auth.toLowerCase().startsWith('bearer ')) return null
-  try {
-    const r = await fetch(`${SUPABASE_URL}/auth/v1/user`, { headers: { apikey: SERVICE_KEY, Authorization: auth } })
-    if (!r.ok) return null
-    const u = await r.json()
-    return typeof u?.id === 'string' ? u.id : null
-  } catch { return null }
+/**
+ * نداء RPC بتوكن المستخدم اللي بيستدعي الفنكشن (مش بالـ service key)، عشان الصلاحيات
+ * تتحسب في الداتابيز بنفس الشكل اللي بيحصل في المتصفح — بما فيها تقمّص الأدمن لموظف.
+ */
+// deno-lint-ignore no-explicit-any
+async function rpc(name: string, body: unknown, auth: string): Promise<any> {
+  const r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${name}`, {
+    method: 'POST',
+    headers: { apikey: SERVICE_KEY, Authorization: auth, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!r.ok) throw new Error(`rpc ${name}: ${r.status} ${(await r.text()).slice(0, 200)}`)
+  return r.json()
 }
 
 async function db(path: string, init: RequestInit = {}) {
@@ -301,24 +305,34 @@ Deno.serve(async (req) => {
 
   let reportId = ''
   try {
-    const uid = await callerId(req)
-    if (!uid) return json(401, { error: 'unauthorized' })
+    const auth = req.headers.get('Authorization') ?? ''
+    if (!auth.toLowerCase().startsWith('bearer ')) return json(401, { error: 'unauthorized' })
 
     const { report_id } = await req.json()
     reportId = String(report_id ?? '')
     if (!reportId) return json(400, { error: 'report_id required' })
 
-    const rows = await db(`lead_reports?id=eq.${reportId}&select=id,lead_id,status,requested_by`)
-    if (!rows.length) return json(404, { error: 'report not found' })
-    // التقرير لازم يكون بتاع اللي بيستدعي: request_lead_report هو اللي بيعمل السطر،
-    // وهو أصلاً بيتحقق من can_view_lead قبل ما يعمله.
-    if (rows[0].requested_by !== uid) return json(403, { error: 'not your report' })
-    if (rows[0].status !== 'queued') return json(200, { skipped: rows[0].status })
+    // مين مسموح له؟ القاعدة في الداتابيز (can_view_lead)، مش هنا. بننادي الـ RPC بتوكن
+    // المستخدم نفسه، فـ auth.uid()/acting_uid() بيتصرّفوا زي ما بيتصرّفوا في المتصفح —
+    // ودي اللي كانت بايظة: الأدمن وهو متقمّص موظف كان السطر بيتكتب باسم الموظف،
+    // و /auth/v1/user بيرجّع الأدمن، فالمقارنة بين الاتنين كانت بترد 403 على طلبه هو.
+    // قبل الـ claim الصف لسه queued ومش بتاعنا نعلّمه failed، فبنمسك غلط التوكن لوحده.
+    // deno-lint-ignore no-explicit-any
+    let claim: any
+    try {
+      claim = await rpc('claim_lead_report', { p_report: reportId }, auth)
+    } catch (e) {
+      const msg = String((e as Error)?.message ?? e)
+      if (msg.includes(' 401 ') || msg.includes(' 403 ')) return json(401, { error: 'unauthorized' })
+      throw e
+    }
+    if (!claim?.ok) {
+      if (claim?.reason === 'not_found') return json(404, { error: 'report not found' })
+      if (claim?.reason === 'forbidden') return json(403, { error: 'not allowed on this client' })
+      return json(200, { skipped: claim?.status ?? claim?.reason ?? 'not queued' })
+    }
 
-    await db(`lead_reports?id=eq.${reportId}`, { method: 'PATCH', body: JSON.stringify({ status: 'running' }) })
-
-    const leads = await db(`leads?id=eq.${rows[0].lead_id}&select=id,name,company,website,phone,email,region,lead_types,is_b2b,source,notes,client_code`)
-    const lead = leads[0]
+    const lead = claim.lead
 
     let host = ''
     try { host = new URL(lead.website?.startsWith('http') ? lead.website : 'https://' + lead.website).host } catch { /* ignore */ }

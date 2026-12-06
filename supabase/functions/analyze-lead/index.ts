@@ -1,5 +1,8 @@
 // analyze-lead (073): تقرير تفصيلي عن العميل — يسحب الموقع، يستخرج الحقائق، ثم يحللها بـ Claude.
-// منشورة بـ verify_jwt: true — الواجهة بتنده عليها بـ supabase.functions.invoke فبتبعت توكن المستخدم.
+// ⚠ منشورة بـ verify_jwt: false عن قصد، زي check-websites: لو البوابة هي اللي بتتحقق من التوكن،
+// بترفض الـ preflight (OPTIONS) اللي المتصفح بيبعتُه من غير Authorization، والنتيجة
+// "Failed to send a request to the Edge Function" من غير ما الكود يشتغل أصلاً.
+// التحقق بقى جوه الفنكشن (callerId + صاحب التقرير) — مفيش أي تنازل عن الأمان.
 // الفلو: request_lead_report(p_lead) → invoke('analyze-lead', { report_id }) → get_lead_report(p_lead)
 // محتاجة ANTHROPIC_API_KEY في أسرار Supabase (و CLAUDE_MODEL اختياري).
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!
@@ -8,6 +11,26 @@ const ANTHROPIC_KEY = Deno.env.get('ANTHROPIC_API_KEY') ?? ''
 const MODEL = Deno.env.get('CLAUDE_MODEL') ?? 'claude-sonnet-4-5'
 
 const MAX_BYTES = 500_000
+
+const cors = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, apikey, x-client-info, content-type',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+}
+const json = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json' } })
+
+/** مين بيستدعي الفنكشن؟ بنسأل Auth بالتوكن بتاعه. null = توكن مش صالح. */
+async function callerId(req: Request): Promise<string | null> {
+  const auth = req.headers.get('Authorization') ?? ''
+  if (!auth.toLowerCase().startsWith('bearer ')) return null
+  try {
+    const r = await fetch(`${SUPABASE_URL}/auth/v1/user`, { headers: { apikey: SERVICE_KEY, Authorization: auth } })
+    if (!r.ok) return null
+    const u = await r.json()
+    return typeof u?.id === 'string' ? u.id : null
+  } catch { return null }
+}
 
 async function db(path: string, init: RequestInit = {}) {
   const r = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
@@ -119,15 +142,24 @@ async function domainAge(host: string) {
 }
 
 Deno.serve(async (req) => {
+  // الرد على الـ preflight قبل أي حاجة تانية، وإلا المتصفح بيقطع الطلب
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: cors })
+
   let reportId = ''
   try {
+    const uid = await callerId(req)
+    if (!uid) return json(401, { error: 'unauthorized' })
+
     const { report_id } = await req.json()
     reportId = String(report_id ?? '')
-    if (!reportId) return Response.json({ error: 'report_id required' }, { status: 400 })
+    if (!reportId) return json(400, { error: 'report_id required' })
 
-    const rows = await db(`lead_reports?id=eq.${reportId}&select=id,lead_id,status`)
-    if (!rows.length) return Response.json({ error: 'report not found' }, { status: 404 })
-    if (rows[0].status !== 'queued') return Response.json({ skipped: rows[0].status })
+    const rows = await db(`lead_reports?id=eq.${reportId}&select=id,lead_id,status,requested_by`)
+    if (!rows.length) return json(404, { error: 'report not found' })
+    // التقرير لازم يكون بتاع اللي بيستدعي: request_lead_report هو اللي بيعمل السطر،
+    // وهو أصلاً بيتحقق من can_view_lead قبل ما يعمله.
+    if (rows[0].requested_by !== uid) return json(403, { error: 'not your report' })
+    if (rows[0].status !== 'queued') return json(200, { skipped: rows[0].status })
 
     await db(`lead_reports?id=eq.${reportId}`, { method: 'PATCH', body: JSON.stringify({ status: 'running' }) })
 
@@ -195,7 +227,7 @@ ${JSON.stringify(facts, null, 2)}`
       method: 'PATCH',
       body: JSON.stringify({ status: 'done', facts, report_md: report, finished_at: new Date().toISOString() }),
     })
-    return Response.json({ ok: true, report_id: reportId })
+    return json(200, { ok: true, report_id: reportId })
   } catch (e) {
     const msg = String((e as Error)?.message ?? e).slice(0, 500)
     if (reportId) {
@@ -206,6 +238,6 @@ ${JSON.stringify(facts, null, 2)}`
         })
       } catch { /* ignore */ }
     }
-    return Response.json({ error: msg }, { status: 500 })
+    return json(500, { error: msg })
   }
 })

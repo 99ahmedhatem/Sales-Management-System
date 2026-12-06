@@ -10,6 +10,14 @@ type Query = {
   not: (c: string, op: string, v: unknown) => Query;
 };
 
+/**
+ * The summary columns the 073 trigger keeps on `leads`. Add this to any leads select
+ * that shows the contact controls or uses the contact filters — the filters run in the
+ * database, so a list that filters on them must also be able to read them.
+ */
+export const CONTACT_COLUMNS =
+  'last_contact_at, last_contact_by, last_channel, replied_at, is_interested, contact_attempts_count, next_follow_up_at, follow_up_note';
+
 export const CONTACT_DATE_FILTER_OPTIONS = [
   { value: '', label: 'Any contact date' },
   { value: 'today', label: 'Contacted today' },

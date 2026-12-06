@@ -49,6 +49,8 @@ import {
 import { usePermissions } from "../../hooks/usePermissions"
 import { useMyContacts } from "../../hooks/useMyContacts"
 import { ContactStats, ContactedToggle } from "../shared/Contacted"
+import { ContactCell } from "../shared/ContactTracking"
+import { useContactSummary } from "../../hooks/useContactSummary"
 import { Role } from "../../data/crmTypes"
 
 import { dateLocale } from "../../i18n/locale"
@@ -551,6 +553,8 @@ export default function SalesDashboard({ userId, role = "sales" }: Props) {
 
   // "تواصلت" marks (070) for the clients of these meetings
   const { contacted, toggle: toggleContact } = useMyContacts(userId, [...new Set(meetings.map((m) => m.leadId))])
+  // Contact tracking (073) through 077's RPC: this screen reads the meeting snapshot, not `leads`
+  const contactSummary = useContactSummary(meetings.map((m) => m.leadId))
   const [contactStatsKey, setContactStatsKey] = useState(0)
 
   const displayed = meetings.filter((meeting) => {
@@ -784,6 +788,10 @@ export default function SalesDashboard({ userId, role = "sales" }: Props) {
                       on={Boolean(contacted[m.leadId])}
                       onToggle={() => void toggleContact(m.leadId).then((r) => { if (r !== null) setContactStatsKey((k) => k + 1) })}
                     />
+                    <ContactCell
+                      state={contactSummary.stateFor(m.leadId)}
+                      onChanged={(patch) => contactSummary.patch(m.leadId, patch)}
+                    />
                   </div>
                 </div>
                 <div className="flex items-center gap-2 text-[#6b6b6b] text-sm mb-3">
@@ -864,6 +872,7 @@ export default function SalesDashboard({ userId, role = "sales" }: Props) {
             headers={[
               "Client",
               "Contacted",
+              "Contact",
               "Phone",
               "Date & Time",
               "Booked By",
@@ -882,6 +891,12 @@ export default function SalesDashboard({ userId, role = "sales" }: Props) {
                     <ContactedToggle
                       on={Boolean(contacted[m.leadId])}
                       onToggle={() => void toggleContact(m.leadId).then((r) => { if (r !== null) setContactStatsKey((k) => k + 1) })}
+                    />
+                  </Td>
+                  <Td>
+                    <ContactCell
+                      state={contactSummary.stateFor(m.leadId)}
+                      onChanged={(patch) => contactSummary.patch(m.leadId, patch)}
                     />
                   </Td>
                   <Td>

@@ -22,6 +22,13 @@ interface DistributedLead {
   assignee_name: string | null;
   assignee_role: string | null;
   assigned_at: string | null;
+  // 076: ملخّص التواصل — للعرض فقط
+  last_contact_at: string | null;
+  last_channel: string | null;
+  replied_at: string | null;
+  is_interested: boolean | null;
+  contact_attempts_count: number | null;
+  next_follow_up_at: string | null;
 }
 
 const PAGE_SIZE = 100;
@@ -65,6 +72,34 @@ export default function ManagerMyList({ userId }: { userId: string }) {
           </Suspense>
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * What the team member actually did with the client (076, read-only):
+ * last contact, whether they replied, and whether they were interested.
+ * This is the answer to "is it the data or the telesales?".
+ */
+function ContactSummary({ row }: { row: DistributedLead }) {
+  const { t, lang } = useI18n();
+  if (!row.last_contact_at) {
+    return <span className="whitespace-nowrap text-xs text-[#6b6b6b]">{t('Not contacted')}</span>;
+  }
+  const when = new Date(row.last_contact_at).toLocaleDateString(dateLocale(lang), { dateStyle: 'medium' });
+  return (
+    <div className="flex flex-col gap-0.5 whitespace-nowrap">
+      <span className="text-xs text-[#a0a0a0]">
+        {row.last_channel === 'call' ? '📞' : row.last_channel === 'whatsapp' ? '💬' : '•'} {when}
+        {(row.contact_attempts_count ?? 0) > 1 && <span className="text-[#6b6b6b]"> ×{row.contact_attempts_count}</span>}
+      </span>
+      <span className="flex items-center gap-1 text-[10px]">
+        {row.replied_at
+          ? <span className="text-[#64dc78]">{t('Replied')}</span>
+          : <span className="text-[#6b6b6b]">{t('No reply')}</span>}
+        {row.is_interested === true && <span className="text-[#dfff03]">· {t('Interested')}</span>}
+        {row.is_interested === false && <span className="text-[#ff6b6b]">· {t('Not interested')}</span>}
+      </span>
     </div>
   );
 }
@@ -127,7 +162,7 @@ function DistributedList() {
         </p>
       ) : (
         <div>
-          <Table headers={['Code', 'Name', 'Phone', 'Company', 'Website', 'Distributed to', 'Distributed on', 'Status']}>
+          <Table headers={['Code', 'Name', 'Phone', 'Company', 'Website', 'Distributed to', 'Distributed on', 'Contact', 'Status']}>
             {rows.map(row => (
               <Tr key={row.id}>
                 <Td><span className="font-mono text-xs text-[#dfff03]">{row.client_code}</span></Td>
@@ -144,6 +179,7 @@ function DistributedList() {
                   </div>
                 </Td>
                 <Td><span className="whitespace-nowrap text-xs text-[#a0a0a0]">{formatDate(row.assigned_at)}</span></Td>
+                <Td><ContactSummary row={row} /></Td>
                 <Td><StatusBadge status={row.status} /></Td>
               </Tr>
             ))}

@@ -23,6 +23,9 @@ import { ClientLink } from '../shared/AppOverlays';
 import ClientContact from '../shared/ClientContact';
 import { AttendanceControl, formatMeetingDate, MeetingWhatsAppButton } from '../shared/MeetingActions';
 import { usePermissions } from '../../hooks/usePermissions';
+import { applyContactFilters, hasContactFilters } from '../shared/contactFilters';
+import { ContactFilterBar, useContactFilters } from '../shared/ContactFilterBar';
+import { ContactCell, ContactState, contactStateFromRow } from '../shared/ContactTracking';
 
 const DISTRIBUTION_ROLES = ['telesales', 'sales', 'sales_telesales'];
 
@@ -99,6 +102,9 @@ export default function ManagerDashboard({ userId }: Props) {
   // 071: the email found on the client's site, and companies (B2B) / shops (B2C)
   const [emailFilter, setEmailFilter] = useState('');
   const [segmentFilter, setSegmentFilter] = useState('');
+  // 073: contact tracking — the five filters run in the database, the row state in its own map
+  const contactF = useContactFilters();
+  const [contactState, setContactState] = useState<Record<string, ContactState>>({});
   const [leadsLoading, setLeadsLoading] = useState(true);
   const leadsRequest = useRef(0);
   const [detailLead, setDetailLead] = useState<Lead | null>(null);
@@ -224,6 +230,7 @@ export default function ManagerDashboard({ userId }: Props) {
     if (emailFilter === 'business') q = q.not('email', 'is', null).eq('email_enrich_note', 'found');
     if (segmentFilter === 'b2b') q = q.eq('is_b2b', true);
     if (segmentFilter === 'b2c') q = q.eq('is_b2b', false);
+    q = applyContactFilters(q, contactF.filters);
     return q;
   };
 
@@ -233,7 +240,7 @@ export default function ManagerDashboard({ userId }: Props) {
     return () => clearTimeout(timer);
   }, [leadSearch]);
 
-  const filtersKey = [debouncedSearch, leadStatus, leadCountry, leadTypeFilter.join(','), typeMatchAll, leadQuality, leadPhone, websiteFilter, websiteReasonFilter, distribution, emailFilter, segmentFilter].join('|');
+  const filtersKey = [debouncedSearch, leadStatus, leadCountry, leadTypeFilter.join(','), typeMatchAll, leadQuality, leadPhone, websiteFilter, websiteReasonFilter, distribution, emailFilter, segmentFilter, contactF.key].join('|');
   useEffect(() => setLeadPage(0), [filtersKey]);
 
   // The leads table: filtered and paged on the server
@@ -277,6 +284,8 @@ export default function ManagerDashboard({ userId }: Props) {
           createdAt: row.created_at,
           updatedAt: row.updated_at,
         })));
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        setContactState(Object.fromEntries(((data ?? []) as any[]).map(row => [row.id as string, contactStateFromRow(row)])));
         setTotalTeamLeads(count ?? 0);
       }
       setLeadsLoading(false);
@@ -405,9 +414,9 @@ export default function ManagerDashboard({ userId }: Props) {
     const pageIds = new Set(allLeads.map(lead => lead.id));
     setSelectedPoolLeads(prev => allPoolSelected ? prev.filter(id => !pageIds.has(id)) : [...new Set([...prev, ...pageIds])]);
   };
-  const hasFilters = Boolean(leadSearch.trim() || leadStatus || leadCountry || leadTypeFilter.length || leadQuality || leadPhone || websiteFilter || websiteReasonFilter || distribution || emailFilter || segmentFilter);
+  const hasFilters = Boolean(leadSearch.trim() || leadStatus || leadCountry || leadTypeFilter.length || leadQuality || leadPhone || websiteFilter || websiteReasonFilter || distribution || emailFilter || segmentFilter || hasContactFilters(contactF.filters));
   const clearFilters = () => {
-    setLeadSearch(''); setLeadStatus(''); setLeadCountry(''); setLeadTypeFilter([]); setLeadQuality(''); setLeadPhone(''); setWebsiteFilter(''); setWebsiteReasonFilter(''); setDistribution(''); setEmailFilter(''); setSegmentFilter('');
+    setLeadSearch(''); setLeadStatus(''); setLeadCountry(''); setLeadTypeFilter([]); setLeadQuality(''); setLeadPhone(''); setWebsiteFilter(''); setWebsiteReasonFilter(''); setDistribution(''); setEmailFilter(''); setSegmentFilter(''); contactF.clear();
   };
 
   /** Manager adds a client himself: it is assigned to him, so he can work it or distribute it to his team. */
@@ -568,6 +577,7 @@ export default function ManagerDashboard({ userId }: Props) {
           <Select value={distribution} onChange={setDistribution} options={distributionOptions} className="w-52" />
           <Select value={emailFilter} onChange={setEmailFilter} options={EMAIL_FILTER_OPTIONS} className="w-44" />
           <Select value={segmentFilter} onChange={setSegmentFilter} options={SEGMENT_FILTER_OPTIONS} className="w-40" />
+          <ContactFilterBar filters={contactF.filters} onChange={contactF.set} />
           {hasFilters && <Button variant="ghost" size="sm" onClick={clearFilters}>{t('Clear filters')}</Button>}
           <Button variant="primary" size="sm" onClick={() => { setAddClientError(''); setAddClientOpen(true); }}>{t('+ Add Lead')}</Button>
           <SelectFirstN selectedCount={selectedPoolLeads.length} max={null} defaultValue="100" onSelect={selectFirstN} onClear={() => setSelectedPoolLeads([])} />
@@ -580,7 +590,7 @@ export default function ManagerDashboard({ userId }: Props) {
           </p>
         ) : (
           <div>
-            <Table headers={['', 'No.', 'Code', 'Name', 'Phone', 'Email', 'Company', 'Website', 'Website Status', 'Quantity', 'Status', 'Assigned To', '']}>
+            <Table headers={['', 'No.', 'Code', 'Name', 'Contact', 'Phone', 'Email', 'Company', 'Website', 'Website Status', 'Quantity', 'Status', 'Assigned To', '']}>
               {allLeads.map(l => (
                 <Tr key={l.id} onClick={() => setDetailLead(l)}>
                 <Td>
@@ -595,6 +605,12 @@ export default function ManagerDashboard({ userId }: Props) {
                 </Td>
                 <Td><span className="font-mono text-xs text-[#dfff03]">{l.clientCode}</span></Td>
                 <Td><ClientLink leadId={l.id} className="text-white font-medium">{l.name}</ClientLink></Td>
+                <Td>
+                  <ContactCell
+                    state={contactState[l.id] ?? { id: l.id }}
+                    onChanged={patch => setContactState(cur => ({ ...cur, [l.id]: { ...(cur[l.id] ?? { id: l.id }), ...patch } }))}
+                  />
+                </Td>
                 <Td><EditablePhoneCell phone={l.phone} onSave={phone => saveInlinePhone(l, phone)} /></Td>
                 <Td><LeadEmail email={l.email} note={l.emailEnrichNote} /></Td>
                 <Td><span className="text-[#a0a0a0] text-xs">{l.company || '—'}</span></Td>

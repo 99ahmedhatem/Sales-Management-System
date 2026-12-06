@@ -13,6 +13,43 @@ export interface ContactState {
   followUpNote?: string;
 }
 
+/** A leads row (snake_case, straight from Supabase) → the shape the controls want. */
+export function contactStateFromRow(row: {
+  id: string;
+  last_contact_at?: string | null;
+  last_channel?: string | null;
+  replied_at?: string | null;
+  is_interested?: boolean | null;
+  next_follow_up_at?: string | null;
+  follow_up_note?: string | null;
+}): ContactState {
+  return {
+    id: row.id,
+    lastContactAt: row.last_contact_at ?? undefined,
+    lastChannel: row.last_channel ?? undefined,
+    repliedAt: row.replied_at ?? undefined,
+    isInterested: row.is_interested ?? null,
+    nextFollowUpAt: row.next_follow_up_at ?? undefined,
+    followUpNote: row.follow_up_note ?? undefined,
+  };
+}
+
+/**
+ * Both controls in one cell, with the row's contact state kept in a map outside the
+ * lead object — so a screen can show them without changing its own Lead type.
+ */
+export function ContactCell({ state, onChanged }: {
+  state: ContactState;
+  onChanged: (patch: Partial<ContactState>) => void;
+}) {
+  return (
+    <div className="flex flex-col items-start gap-1">
+      <ContactControls lead={state} onChanged={onChanged} />
+      <FollowUpControl lead={state} onChanged={onChanged} />
+    </div>
+  );
+}
+
 const CHANNELS: { key: string; label: string; icon: string }[] = [
   { key: 'whatsapp', label: 'WhatsApp', icon: '💬' },
   { key: 'call', label: 'Call', icon: '📞' },

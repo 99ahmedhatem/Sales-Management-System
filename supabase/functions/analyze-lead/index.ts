@@ -11,14 +11,13 @@ const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
 // مزوّدين: Gemini (عنده free tier) أو Claude. اللي مفتاحه موجود هو اللي بيشتغل،
 // و Gemini الأول عشان هو المجاني. من غير أي مفتاح، التقرير بيطلع بالحقائق بس.
 const GEMINI_KEY = Deno.env.get('GEMINI_API_KEY') ?? ''
-const GEMINI_MODEL = Deno.env.get('GEMINI_MODEL') ?? 'gemini-2.0-flash'
+const GEMINI_MODEL = Deno.env.get('GEMINI_MODEL') ?? 'gemini-3.8-flash'
 const ANTHROPIC_KEY = Deno.env.get('ANTHROPIC_API_KEY') ?? ''
 const MODEL = Deno.env.get('CLAUDE_MODEL') ?? 'claude-sonnet-4-5'
 
-/** يكتب التقرير بـ Gemini. بيرمي استثناء بنص الخطأ عشان يتسجّل في lead_reports.error. */
-async function writeWithGemini(prompt: string): Promise<string> {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`
-  const r = await fetch(url, {
+/** نداء واحد لموديل Gemini معيّن. */
+async function callGemini(model: string, prompt: string): Promise<Response> {
+  return await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
     method: 'POST',
     headers: { 'x-goog-api-key': GEMINI_KEY, 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -26,11 +25,50 @@ async function writeWithGemini(prompt: string): Promise<string> {
       generationConfig: { maxOutputTokens: 2000, temperature: 0.3 },
     }),
   })
-  if (!r.ok) throw new Error(`Gemini: ${r.status} ${(await r.text()).slice(0, 300)}`)
+}
+
+/**
+ * أسماء موديلات جوجل بتتشال من غير سابق إنذار — `gemini-2.0-flash` اتشال وطلّع 404
+ * وكسر التقرير. فبدل ما نثبّت اسم ونستنى يموت تاني، لو الموديل مش موجود بنسأل جوجل
+ * نفسها عن المتاح ونجرّب أحدث flash مرة واحدة.
+ */
+async function pickLiveFlashModel(): Promise<string | null> {
+  try {
+    const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models', {
+      headers: { 'x-goog-api-key': GEMINI_KEY },
+    })
+    if (!r.ok) return null
+    const j = await r.json()
+    const usable: string[] = (j?.models ?? [])
+      .filter((m: { name?: string; supportedGenerationMethods?: string[] }) =>
+        (m.supportedGenerationMethods ?? []).includes('generateContent')
+        && /flash/i.test(m.name ?? '')
+        && !/vision|embedding|live|image|tts|thinking/i.test(m.name ?? ''))
+      .map((m: { name?: string }) => (m.name ?? '').replace(/^models\//, ''))
+    // الأحدث رقمًا الأول: gemini-3.8-flash قبل gemini-2.0-flash
+    usable.sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))
+    return usable[0] ?? null
+  } catch { return null }
+}
+
+/** يكتب التقرير بـ Gemini. بيرمي استثناء بنص الخطأ عشان يتسجّل في lead_reports.error. */
+async function writeWithGemini(prompt: string): Promise<string> {
+  let used = GEMINI_MODEL
+  let r = await callGemini(used, prompt)
+
+  if (r.status === 404) {
+    const body = (await r.text()).slice(0, 200)
+    const fallback = await pickLiveFlashModel()
+    if (!fallback || fallback === used) throw new Error(`Gemini: الموديل ${used} مش موجود ${body}`)
+    used = fallback
+    r = await callGemini(used, prompt)
+  }
+
+  if (!r.ok) throw new Error(`Gemini (${used}): ${r.status} ${(await r.text()).slice(0, 300)}`)
   const j = await r.json()
   const parts = j?.candidates?.[0]?.content?.parts ?? []
   const text = parts.map((p: { text?: string }) => p.text ?? '').join('\n').trim()
-  if (!text) throw new Error(`Gemini: رد فاضي ${JSON.stringify(j).slice(0, 300)}`)
+  if (!text) throw new Error(`Gemini (${used}): رد فاضي ${JSON.stringify(j).slice(0, 300)}`)
   return text
 }
 

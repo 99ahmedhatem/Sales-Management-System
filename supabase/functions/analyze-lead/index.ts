@@ -16,17 +16,30 @@ const GEMINI_MODEL = Deno.env.get('GEMINI_MODEL') ?? 'gemini-3.8-flash'
 const ANTHROPIC_KEY = Deno.env.get('ANTHROPIC_API_KEY') ?? ''
 const MODEL = Deno.env.get('CLAUDE_MODEL') ?? 'claude-sonnet-4-5'
 
-/** نداء واحد لموديل Gemini معيّن. */
-async function callGemini(model: string, prompt: string, signal?: AbortSignal): Promise<Response> {
+/**
+ * نداء واحد لموديل Gemini معيّن.
+ *
+ * ⚠ موديلات Gemini الجديدة بتشتغل بـ «تفكير» (thinking) افتراضيًا، وده بيخلّي برومبت
+ * صغير ياخد دقيقة وأكتر — وهو سبب إن التقرير كان بيوصل لحد وقت الفنكشن ويتقتل (546).
+ * التقرير ده مابيحتاجش تفكير طويل: الحقائق مجموعة وجاهزة والمطلوب صياغة.
+ * لو الموديل مابيعرفش الحقل ده بيرد 400، فبنعيد النداء من غيره (شوف writeWithGemini).
+ */
+async function callGemini(
+  model: string, prompt: string, signal?: AbortSignal, thinking = false,
+): Promise<Response> {
+  // deno-lint-ignore no-explicit-any
+  const generationConfig: Record<string, any> = {
+    maxOutputTokens: 2000, temperature: 0.3,
+    // JSON mode: التقرير بيترسم من حقول ثابتة، فأي انحراف في تنسيق الموديل كان بيكسر الشكل.
+    responseMimeType: 'application/json',
+  }
+  if (!thinking) generationConfig.thinkingConfig = { thinkingBudget: 0 }
+
   return await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
     method: 'POST',
     signal,
     headers: { 'x-goog-api-key': GEMINI_KEY, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [{ parts: [{ text: prompt }] }],
-      // JSON mode: التقرير بيترسم من حقول ثابتة، فأي انحراف في تنسيق الموديل كان بيكسر الشكل.
-      generationConfig: { maxOutputTokens: 2000, temperature: 0.3, responseMimeType: 'application/json' },
-    }),
+    body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig }),
   })
 }
 
@@ -74,10 +87,13 @@ async function writeWithGemini(prompt: string, signal?: AbortSignal): Promise<st
   // 404 = الاسم اتشال → نسأل جوجل عن المتاح.  429/503 = الموديل مزنوق دلوقتي
   // ("high demand ... try again later") → استنى وجرّب تاني. الاتنين مش سبب لفشل
   // التقرير: الأول بيتحل بالاسم الصح والتاني بيعدي لوحده بعد ثواني.
-  for (let attempt = 1; attempt <= 2; attempt++) {
+  // بنبتدي بالتفكير مقفول (أسرع بكتير)، ومانفتحوش إلا لو الموديل رفض الحقل.
+  let thinking = false
+
+  for (let attempt = 1; attempt <= 3; attempt++) {
     tries = attempt
     const callBegan = Date.now()
-    r = await callGemini(used, prompt, signal)
+    r = await callGemini(used, prompt, signal, thinking)
     modelTrace[`attempt_${attempt}_ms`] = Date.now() - callBegan
     modelTrace[`attempt_${attempt}_status`] = r.status
     if (r.ok) break
@@ -85,13 +101,20 @@ async function writeWithGemini(prompt: string, signal?: AbortSignal): Promise<st
     const body = (await r.text()).slice(0, 200)
     lastNote = `${r.status} ${body}`
 
+    // الموديل مابيعرفش thinkingConfig — نعيد من غيره مرة واحدة بدل ما نفشل.
+    if (r.status === 400 && !thinking && /thinking/i.test(body)) {
+      modelTrace.thinking_unsupported = true
+      thinking = true
+      continue
+    }
+
     if (r.status === 404) {
       const fallback = await pickLiveFlashModel()
       if (!fallback || fallback === used) throw new Error(`Gemini: الموديل ${used} مش موجود ${body}`)
       used = fallback
       continue
     }
-    if ((r.status === 429 || r.status >= 500) && attempt < 2) {
+    if ((r.status === 429 || r.status >= 500) && attempt < 3) {
       await sleep(1500)
       continue
     }
@@ -99,6 +122,7 @@ async function writeWithGemini(prompt: string, signal?: AbortSignal): Promise<st
   }
 
   modelTrace.model = used
+  modelTrace.thinking = thinking
   modelTrace.attempts = tries
   modelTrace.total_ms = Date.now() - began
   if (!r || !r.ok) throw new Error(`Gemini (${used}): ${lastNote}`)

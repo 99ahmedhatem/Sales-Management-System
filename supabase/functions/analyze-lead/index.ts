@@ -22,7 +22,7 @@ async function callGemini(model: string, prompt: string): Promise<Response> {
     headers: { 'x-goog-api-key': GEMINI_KEY, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       contents: [{ parts: [{ text: prompt }] }],
-      generationConfig: { maxOutputTokens: 2000, temperature: 0.3 },
+      generationConfig: { maxOutputTokens: 3000, temperature: 0.3 },
     }),
   })
 }
@@ -53,18 +53,35 @@ async function pickLiveFlashModel(): Promise<string | null> {
 
 /** يكتب التقرير بـ Gemini. بيرمي استثناء بنص الخطأ عشان يتسجّل في lead_reports.error. */
 async function writeWithGemini(prompt: string): Promise<string> {
+  const sleep = (ms: number) => new Promise(res => setTimeout(res, ms))
   let used = GEMINI_MODEL
-  let r = await callGemini(used, prompt)
+  let r: Response | null = null
+  let lastNote = ''
 
-  if (r.status === 404) {
-    const body = (await r.text()).slice(0, 200)
-    const fallback = await pickLiveFlashModel()
-    if (!fallback || fallback === used) throw new Error(`Gemini: الموديل ${used} مش موجود ${body}`)
-    used = fallback
+  // 404 = الاسم اتشال → نسأل جوجل عن المتاح.  429/503 = الموديل مزنوق دلوقتي
+  // ("high demand ... try again later") → استنى وجرّب تاني. الاتنين مش سبب لفشل
+  // التقرير: الأول بيتحل بالاسم الصح والتاني بيعدي لوحده بعد ثواني.
+  for (let attempt = 1; attempt <= 3; attempt++) {
     r = await callGemini(used, prompt)
+    if (r.ok) break
+
+    const body = (await r.text()).slice(0, 200)
+    lastNote = `${r.status} ${body}`
+
+    if (r.status === 404) {
+      const fallback = await pickLiveFlashModel()
+      if (!fallback || fallback === used) throw new Error(`Gemini: الموديل ${used} مش موجود ${body}`)
+      used = fallback
+      continue
+    }
+    if ((r.status === 429 || r.status >= 500) && attempt < 3) {
+      await sleep(attempt * 2500)
+      continue
+    }
+    break
   }
 
-  if (!r.ok) throw new Error(`Gemini (${used}): ${r.status} ${(await r.text()).slice(0, 300)}`)
+  if (!r || !r.ok) throw new Error(`Gemini (${used}): ${lastNote}`)
   const j = await r.json()
   const parts = j?.candidates?.[0]?.content?.parts ?? []
   const text = parts.map((p: { text?: string }) => p.text ?? '').join('\n').trim()
@@ -77,7 +94,7 @@ async function writeWithClaude(prompt: string): Promise<string> {
   const r = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: { 'x-api-key': ANTHROPIC_KEY, 'anthropic-version': '2023-06-01', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model: MODEL, max_tokens: 2000, messages: [{ role: 'user', content: prompt }] }),
+    body: JSON.stringify({ model: MODEL, max_tokens: 3000, messages: [{ role: 'user', content: prompt }] }),
   })
   if (!r.ok) throw new Error(`Claude: ${r.status} ${(await r.text()).slice(0, 300)}`)
   const j = await r.json()
@@ -183,6 +200,58 @@ function marketingTags(html: string): string[] {
   return tags
 }
 
+/**
+ * إشارات السيو اللي نقدر نقيسها من صفحة واحدة من غير أي API مدفوع.
+ * دي اللي بتخلّي التقرير مقنع: أرقام محدّدة («١٨ صورة من ٢٤ من غير نص بديل»)
+ * بدل كلام عام. كل رقم هنا مقروء من الـ HTML، مفيش ولا تخمين.
+ */
+function seoSignals(html: string) {
+  const imgs = [...html.matchAll(/<img\b[^>]*>/gi)].map(m => m[0])
+  const withoutAlt = imgs.filter(tag => !/\balt\s*=\s*["'][^"']+["']/i.test(tag)).length
+  const h1 = [...html.matchAll(/<h1\b[^>]*>([\s\S]{0,200}?)<\/h1>/gi)].map(m => m[1].replace(/<[^>]+>/g, '').trim())
+  const schemaTypes = [...html.matchAll(/"@type"\s*:\s*"([A-Za-z]+)"/g)].map(m => m[1])
+  const text = html.replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ')
+  const title = html.match(/<title[^>]*>([\s\S]{1,300}?)<\/title>/i)?.[1]?.trim() ?? ''
+  const desc = html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']{1,400})/i)?.[1]?.trim() ?? ''
+
+  return {
+    title_length: title.length,
+    description_length: desc.length,
+    has_description: desc.length > 0,
+    h1_count: h1.length,
+    h1_text: h1[0] ?? null,
+    h2_count: (html.match(/<h2\b/gi) ?? []).length,
+    images_total: imgs.length,
+    images_without_alt: withoutAlt,
+    has_schema: schemaTypes.length > 0,
+    schema_types: [...new Set(schemaTypes)].slice(0, 8),
+    has_open_graph: /property=["']og:/i.test(html),
+    has_canonical: /rel=["']canonical["']/i.test(html),
+    has_hreflang: /rel=["']alternate["'][^>]+hreflang/i.test(html),
+    words_on_page: text.split(/\s+/).filter(w => w.length > 1).length,
+  }
+}
+
+/**
+ * إشارات الثقة: الإثبات الاجتماعي اللي بيحوّل الزائر من «مهتم» لـ «مشترك».
+ * غيابه هو أكتر فجوة بتتكرر في مواقع العملاء، ولازم التقرير يسمّيها بالاسم.
+ */
+function trustSignals(html: string) {
+  const h = html.toLowerCase()
+  const any = (...needles: string[]) => needles.some(n => h.includes(n))
+  return {
+    has_testimonials: any('testimonial', 'آراء العملاء', 'اراء العملاء', 'ماذا قالوا', 'عملاؤنا يقولون', 'review-card'),
+    has_reviews_widget: any('trustpilot', 'judge.me', 'yotpo', 'stamped.io', 'loox', 'تقييمات العملاء'),
+    has_client_logos: any('عملاؤنا', 'عملائنا', 'our-clients', 'clients-logo', 'partners'),
+    has_case_studies: any('دراسة حالة', 'قصص نجاح', 'case-stud', 'success-stor'),
+    has_blog: any('/blog', '/مدونة', 'مدونة'),
+    has_faq: any('faq', 'الأسئلة الشائعة', 'اسئلة شائعة'),
+    has_about: any('/about', 'من نحن', 'عن المتجر', 'عن الشركة'),
+    has_whatsapp_contact: any('wa.me', 'api.whatsapp.com', 'whatsapp'),
+    has_live_chat: any('tawk.to', 'intercom', 'crisp.chat', 'zendesk', 'salesiq'),
+  }
+}
+
 function meta(html: string) {
   const pick = (re: RegExp) => html.match(re)?.[1]?.trim().slice(0, 300)
   return {
@@ -192,6 +261,17 @@ function meta(html: string) {
     hasCart: /add[-_ ]?to[-_ ]?cart|أضف للسلة|اضافة للسلة|السلة/i.test(html),
     prices: [...html.matchAll(/(\d[\d,.]{1,9})\s*(?:ر\.س|ريال|SAR)/gi)].slice(0, 12).map(m => m[1]),
   }
+}
+
+/** هل الملف ده موجود على الموقع؟ (robots.txt / sitemap.xml) */
+async function headOk(url: string, ms = 5000): Promise<boolean> {
+  const ctl = new AbortController()
+  const t = setTimeout(() => ctl.abort(), ms)
+  try {
+    const r = await fetch(url, { signal: ctl.signal, redirect: 'follow' })
+    try { await r.body?.cancel() } catch { /* ignore */ }
+    return r.ok
+  } catch { return false } finally { clearTimeout(t) }
 }
 
 // عمر الدومين من RDAP (مجاني، بدون مفتاح)
@@ -249,14 +329,25 @@ Deno.serve(async (req) => {
     }
 
     if (host) {
-      const [html, age] = await Promise.all([fetchPage(`https://${host}/`), domainAge(host)])
+      const started = Date.now()
+      const [html, age, robots, sitemap] = await Promise.all([
+        fetchPage(`https://${host}/`),
+        domainAge(host),
+        headOk(`https://${host}/robots.txt`),
+        headOk(`https://${host}/sitemap.xml`),
+      ])
+      facts.load_ms = Date.now() - started
       facts.domain = { host, ...(age ?? { age_years: null, note: 'مافيش بيانات RDAP للدومين ده' }) }
       if (html) {
         facts.site_reachable = true
         facts.platform = detectPlatform(html, host)
         facts.social = socialLinks(html)
+        facts.social_count = Object.keys(socialLinks(html)).length
         facts.marketing_tags = marketingTags(html)
         facts.meta = meta(html)
+        facts.seo = { ...seoSignals(html), has_robots_txt: robots, has_sitemap_xml: sitemap }
+        facts.trust = trustSignals(html)
+        facts.html_bytes = html.length
       } else {
         facts.site_note = 'الموقع مافتحش'
       }
@@ -266,21 +357,43 @@ Deno.serve(async (req) => {
 
     let report = ''
     {
-      const prompt = `أنت محلل أعمال في وكالة تسويق سعودية. معاك بيانات اتجمعت آليًا من موقع عميل محتمل.
-اكتب تقرير بالعربية بصيغة Markdown لموظف مبيعات هيكلمه بعد شوية، بالأقسام دي:
+      // تقرير بيع، مش تحليل محايد: بنية «مدح حقيقي ← فجوات مسمّاة ← إثبات تقني ←
+      // خلاصة ← اللي جهّزناه» — نفس البنية اللي بتقنع في تقارير انطلاق المبدئية.
+      // المدح الأول مش مجاملة: هو اللي بيخلّي العميل يصدّق النقد اللي بعده.
+      const prompt = `أنت محلل في وكالة تسويق رقمي سعودية اسمها «انطلاق». معاك بيانات اتجمعت آليًا من موقع عميل محتمل.
 
-## نشاط العميل
-## الموقع والمنصة
-## السوشيال والإعلانات
-## نقاط ضعف نقدر نساعده فيها
-## زاوية البيع المقترحة
-## أسئلة يسألها في المكالمة
+اكتب **تقرير مبدئي** بالعربية (Markdown) الهدف منه إن العميل يقتنع يدخل معانا في خدمات السيو والسوشيال والمحتوى. مش تحليل محايد — ده تقرير بيع محترم، بيبني ثقة بالصدق مش بالمبالغة.
 
-قواعد مهمة:
-- اعتمد على البيانات الموجودة بس. أي حاجة مش موجودة قول عنها «مافيش بيانات» صراحة.
-- ممنوع تخمين أرقام (مبيعات، عدد متابعين، ميزانيات) مالهاش أصل في البيانات.
-- وجود Pixel يعني إنه مركّب أداة تتبع بس — ما يثبتش إن فيه حملة شغالة دلوقتي.
-- قصير وعملي. مفيش كلام إنشائي.
+البنية بالظبط:
+
+## الانطباع العام
+ابدأ بالحقيقي الكويس في الموقع (سرعة، بنية SEO، محتوى، وضوح المنتج). المدح ده مش مجاملة — هو اللي بيخلّي العميل يصدّق الكلام اللي بعده. اقفل القسم بجملة: المشكلة مش في المنتج ولا في الموقع، المشكلة في حاجة تانية.
+
+## الفجوة الأولى — <سمّيها بنفسك من البيانات>
+أكبر فجوة ظهرت فعلًا. لو السوشيال ضعيف أو مش مربوط بالموقع قول كده بالأرقام اللي عندك. وضّح نتيجتها على البيزنس (مثلًا: كل النمو معتمد على البحث بس، مفيش قناة تبني ثقة باستمرار).
+
+## الفجوة الثانية — <سمّيها بنفسك>
+الفجوة التانية، وغالبًا الإثبات الاجتماعي: آراء عملاء، أرقام استخدام، شعارات عملاء، دراسات حالة، محتوى مستخدمين (UGC). قول اللي **غايب** بالاسم.
+
+## ملاحظات تقنية سريعة
+٣ لـ ٥ نقط تقنية محدّدة **بأرقام من البيانات** (صور من غير نص بديل، وصف الصفحة، H1، Schema، sitemap، زمن التحميل). دي اللي بتثبت إن اللي كاتب التقرير فاحص فعلًا. اقفلها بسطر إن القائمة الكاملة في التقرير المفصّل.
+
+## خلاصة: أين تقف اليوم؟
+فقرة واحدة: إيه السقف الحالي للنمو، وإيه اللي لو اتعمل هيفك السقف ده.
+
+## اللي جهّزناه لكم — ونستعرضه سوا
+٣ لـ ٤ بنود نقدّمها في أول جلسة (تحليل منافسين، خطة محتوى + UGC، القائمة التقنية الكاملة مرتّبة بالأولوية، خطة توزيع على القنوات الصح). دي teaser — عناوين بس من غير تفاصيل التنفيذ.
+
+## أسئلة يسألها السيلز في المكالمة
+٣ لـ ٤ أسئلة مبنية على البيانات دي بالذات.
+
+قواعد مهمة جدًا:
+- اعتمد على البيانات الموجودة تحت **بس**. أي حاجة مش موجودة قول «مافيش بيانات» صراحة.
+- **ممنوع تمامًا تخترع أرقام**: عدد متابعين، مبيعات، ترتيب في جوجل، ميزانية إعلانات، عدد زوار. البيانات دي مش معاك، فما تذكرش أرقام ليها.
+- وجود Pixel معناه إن أداة تتبع مركّبة بس — ما يثبتش إن فيه حملة شغالة دلوقتي. اكتبها كده بالظبط لو ذكرتها.
+- لينكات السوشيال الموجودة معناها إن الحسابات مذكورة في الموقع — مش معناها إنها نشطة. لو مفيش لينك لمنصة، دي فجوة حقيقية تقدر تقولها بثقة.
+- اكتب بالعربية الفصحى المبسّطة، نبرة محترمة وواثقة، من غير مبالغة ولا وعود بأرقام.
+- قصير وعملي: صفحة أو صفحة ونص.
 
 البيانات:
 ${JSON.stringify(facts, null, 2)}`

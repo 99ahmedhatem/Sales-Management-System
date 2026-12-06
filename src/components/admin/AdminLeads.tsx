@@ -29,6 +29,8 @@ import WhatsAppButton from '../shared/WhatsAppButton';
 import { usePermissions } from '../../hooks/usePermissions';
 import { EMAIL_FILTER_OPTIONS, PHONE_FILTER_OPTIONS, SEGMENT_FILTER_OPTIONS, STATUS_FILTER_OPTIONS as STATUS_OPTIONS } from '../shared/leadFilterOptions';
 import { applyDistributionFilter, distributionOptionsWithUsers } from '../shared/distributionFilter';
+import { applyContactFilters, CHANNEL_FILTER_OPTIONS, CONTACT_DATE_FILTER_OPTIONS, FOLLOW_UP_FILTER_OPTIONS, INTERESTED_FILTER_OPTIONS, REPLIED_FILTER_OPTIONS } from '../shared/contactFilters';
+import { ContactControls, FollowUpControl } from '../shared/ContactTracking';
 import { BulkLeadTypesModal, LeadTypeBadges, LeadTypeChecklist, LeadTypeFilter, LeadTypesManagerModal, applyLeadTypeFilter, useLeadTypeLabel, useLeadTypes } from '../shared/LeadTypes';
 
 const HISTORY_FILTER_OPTIONS = [
@@ -96,6 +98,13 @@ function mapLead(row: any): Lead {
     emailSource: row.email_source ?? undefined,
     emailEnrichNote: row.email_enrich_note ?? undefined,
     isB2b: row.is_b2b ?? undefined,
+    lastContactAt: row.last_contact_at ?? undefined,
+    lastChannel: row.last_channel ?? undefined,
+    repliedAt: row.replied_at ?? undefined,
+    isInterested: row.is_interested ?? null,
+    nextFollowUpAt: row.next_follow_up_at ?? undefined,
+    followUpNote: row.follow_up_note ?? undefined,
+    contactAttemptsCount: row.contact_attempts_count ?? 0,
     contactedAt: row.contacted_at ?? undefined,
     contactedBy: row.contacted_by ?? undefined,
     wasDistributed: row.was_distributed ?? false,
@@ -139,6 +148,11 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
   const [statusFilter, setStatusFilter] = usePersistentState('leads.status', '');
   const [regionFilter, setRegionFilter] = usePersistentState('leads.region', '');
   const [phoneFilter, setPhoneFilter] = usePersistentState('leads.phone', '');
+  const [contactDateFilter, setContactDateFilter] = usePersistentState('leads.contactDate', '');
+  const [channelFilter, setChannelFilter] = usePersistentState('leads.channel', '');
+  const [repliedFilter, setRepliedFilter] = usePersistentState('leads.replied', '');
+  const [interestedFilter, setInterestedFilter] = usePersistentState('leads.interested', '');
+  const [followUpFilter, setFollowUpFilter] = usePersistentState('leads.followUp', '');
   // Client types (lead_types text[]): any of the chosen (overlaps) or all of them together (contains)
   const [typeFilter, setTypeFilter] = usePersistentState<string[]>('leads.types', []);
   const [typeMatchAll, setTypeMatchAll] = usePersistentState('leads.typesMatchAll', false);
@@ -167,7 +181,7 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
         .map(r => ({ value: r.tag, label: `${r.tag} (${r.leads})` })));
     });
   }, []);
-  const hasFilters = !!(search.trim() || statusFilter || regionFilter || phoneFilter || typeFilter.length || qualityFilter || assignmentFilter || websiteFilter || websiteReasonFilter || historyFilter || tagFilter || contactFilter || emailFilter || segmentFilter);
+  const hasFilters = !!(search.trim() || statusFilter || regionFilter || phoneFilter || typeFilter.length || qualityFilter || assignmentFilter || websiteFilter || websiteReasonFilter || historyFilter || tagFilter || contactFilter || emailFilter || segmentFilter || contactDateFilter || channelFilter || repliedFilter || interestedFilter || followUpFilter);
   const clearFilters = () => {
     setSearch(''); setStatusFilter(''); setRegionFilter(''); setPhoneFilter(''); setTypeFilter([]);
     setQualityFilter(''); setAssignmentFilter(''); setWebsiteFilter(''); setWebsiteReasonFilter(''); setHistoryFilter(''); setTagFilter(''); setContactFilter('');
@@ -285,6 +299,7 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
     if (qualityFilter) q = q.eq('data_quality', qualityFilter);
     q = applyWebsiteFilters(q);
     q = applyDistributionFilter(q, assignmentFilter, filterUsers);
+    q = applyContactFilters(q, { contactDate: contactDateFilter, channel: channelFilter, replied: repliedFilter, interested: interestedFilter, followUp: followUpFilter });
     return q;
   }
 
@@ -297,7 +312,7 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
     const loadedUsers = (userRows ?? []).map(mapUser);
 
     const q = debouncedSearch.replace(/[%,()]/g, ' ').trim();
-    const otherFilters = Boolean(q || statusFilter || regionFilter || phoneFilter || typeFilter.length || qualityFilter || websiteFilter || websiteReasonFilter || historyFilter || tagFilter || contactFilter || emailFilter || segmentFilter);
+    const otherFilters = Boolean(q || statusFilter || regionFilter || phoneFilter || typeFilter.length || qualityFilter || websiteFilter || websiteReasonFilter || historyFilter || tagFilter || contactFilter || emailFilter || segmentFilter || contactDateFilter || channelFilter || repliedFilter || interestedFilter || followUpFilter);
     // With no filters (or only "Not distributed") the total comes from get_leads_counts, so skip the slow count.
     const countFromRpc = !otherFilters && (assignmentFilter === '' || assignmentFilter === 'unassigned');
 
@@ -345,7 +360,7 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
   useEffect(() => {
     loadData(0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [debouncedSearch, statusFilter, regionFilter, phoneFilter, typeFilter.join(','), typeMatchAll, qualityFilter, assignmentFilter, websiteFilter, websiteReasonFilter, historyFilter, tagFilter, contactFilter, emailFilter, segmentFilter]);
+  }, [debouncedSearch, statusFilter, regionFilter, phoneFilter, typeFilter.join(','), typeMatchAll, qualityFilter, assignmentFilter, websiteFilter, websiteReasonFilter, historyFilter, tagFilter, contactFilter, emailFilter, segmentFilter, contactDateFilter, channelFilter, repliedFilter, interestedFilter, followUpFilter]);
 
   // Live updates: when anyone changes a lead or a user, this page refreshes by itself
   useRealtimeRefresh(['leads', 'users'], () => loadData(page, true));
@@ -843,6 +858,11 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
         <Select value={assignmentFilter} onChange={setAssignmentFilter} options={distributionOptions} className="w-52" />
         <Select value={historyFilter} onChange={setHistoryFilter} options={HISTORY_FILTER_OPTIONS} className="w-44" />
         <Select value={emailFilter} onChange={setEmailFilter} options={EMAIL_FILTER_OPTIONS} className="w-44" />
+        <Select value={contactDateFilter} onChange={setContactDateFilter} options={CONTACT_DATE_FILTER_OPTIONS} className="w-44" />
+        <Select value={channelFilter} onChange={setChannelFilter} options={CHANNEL_FILTER_OPTIONS} className="w-36" />
+        <Select value={repliedFilter} onChange={setRepliedFilter} options={REPLIED_FILTER_OPTIONS} className="w-36" />
+        <Select value={interestedFilter} onChange={setInterestedFilter} options={INTERESTED_FILTER_OPTIONS} className="w-40" />
+        <Select value={followUpFilter} onChange={setFollowUpFilter} options={FOLLOW_UP_FILTER_OPTIONS} className="w-40" />
         <Select value={segmentFilter} onChange={setSegmentFilter} options={SEGMENT_FILTER_OPTIONS} className="w-40" />
         {can('leads.export') && (
           <Button variant="secondary" size="sm" disabled={exporting} onClick={exportLeads}>
@@ -872,7 +892,7 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
       {/* Table */}
       <div className={loading ? 'opacity-60 pointer-events-none transition-opacity' : 'transition-opacity'}>
         <Card>
-          <Table headers={['', 'Code', 'Name', 'Contacted', 'Phone', 'Email', 'Website', 'Website Status', 'Type', 'Quality', 'Status', 'Assigned To', 'Updated', '']}>
+          <Table headers={['', 'Code', 'Name', 'Contacted', 'Contact tracking', 'Follow-up', 'Phone', 'Email', 'Website', 'Website Status', 'Type', 'Quality', 'Status', 'Assigned To', 'Updated', '']}>
             <tr className="border-b border-[#262626]">
               <td className="py-3 px-4">
                 <input
@@ -882,7 +902,7 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
                   className="accent-[#dfff03]"
                 />
               </td>
-              <td colSpan={13} className="py-3 px-2 text-[#6b6b6b] text-xs">
+              <td colSpan={15} className="py-3 px-2 text-[#6b6b6b] text-xs">
                 {t('{a} shown of {b} records', { a: leads.length.toLocaleString('en-US'), b: formatCount(totalLeads) })}
               </td>
             </tr>
@@ -914,6 +934,18 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
                       on={Boolean(myContacts[lead.id])}
                       byName={lead.contactedBy && lead.contactedBy !== myId ? users.find(u => u.id === lead.contactedBy)?.fullName : undefined}
                       onToggle={() => void toggleContact(lead.id).then(r => { if (r !== null) void loadData(page, true); })}
+                    />
+                  </Td>
+                  <Td>
+                    <ContactControls
+                      lead={lead}
+                      onChanged={patch => setLeads(cur => cur.map(l => (l.id === lead.id ? { ...l, ...patch } : l)))}
+                    />
+                  </Td>
+                  <Td>
+                    <FollowUpControl
+                      lead={lead}
+                      onChanged={patch => setLeads(cur => cur.map(l => (l.id === lead.id ? { ...l, ...patch } : l)))}
                     />
                   </Td>
                   <Td><EditablePhoneCell phone={lead.phone} onSave={phone => saveInlinePhone(lead, phone)} /></Td>

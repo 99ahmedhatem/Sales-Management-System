@@ -12,6 +12,7 @@ import WhatsAppButton from './WhatsAppButton';
 import { websiteCategoryLabel } from './WebsiteChecks';
 import { usePermissions } from '../../hooks/usePermissions';
 import { LeadTypeBadges, LeadTypeChecklist, useLeadTypes } from './LeadTypes';
+import { LeadReportPanel } from './LeadReport';
 import RequestMeetingModal from './RequestMeetingModal';
 
 type Role = 'admin' | 'manager' | 'sales' | 'telesales' | 'sales_telesales';
@@ -424,6 +425,11 @@ export default function LeadCard({ leadId, role, onClose }: { leadId: string; ro
                 {lead.website_check_note && <p className="text-sm text-[#d0d0d0]">{lead.website_check_note}</p>}
                 <div className="text-xs text-[#6b6b6b]">{t('Last checked')}: {fmtDateTime(lead.website_checked_at)}</div>
                 {recheckMsg && <div className="text-xs text-[#ffc832]">{recheckMsg}</div>}
+              </section>
+
+              {/* Site analysis report (073) */}
+              <section>
+                <LeadReportPanel leadId={leadId} />
               </section>
 
               {/* Comments */}

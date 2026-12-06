@@ -65,6 +65,14 @@ export interface Lead {
   leadTypes?: string[];
   /** Tag (064): where this client came from, e.g. a discovery search. */
   tag?: string;
+  /** 073: contact-tracking summary, kept by a trigger on contact_attempts — never write these from the client. */
+  lastContactAt?: string;
+  lastChannel?: string;
+  repliedAt?: string;
+  isInterested?: boolean | null;
+  nextFollowUpAt?: string;
+  followUpNote?: string;
+  contactAttemptsCount?: number;
   /** 071: contact email taken from the client's website, and how good it is */
   email?: string;
   emailSource?: 'manual' | 'auto_scraped';

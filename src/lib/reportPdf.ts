@@ -89,6 +89,11 @@ function platformsTable(facts: Record<string, unknown> | null): string {
   if (!facts) return '';
   const social = (facts.social ?? {}) as Record<string, string>;
 
+  // مفيش ولا لينك؟ تمن صفوف «مش موجود» مش معلومة زيادة، دي حشو. سطر واحد يكفي.
+  if (!Object.keys(social).length) {
+    return `<p class="after-table">مفيش ولا لينك لحساب سوشيال في الصفحة اللي اتقريت — لا إنستجرام ولا تيك توك ولا سناب ولا فيسبوك ولا X ولا لينكدإن ولا يوتيوب ولا واتساب. دي أوضح فجوة ظاهرة من برّه.</p>`;
+  }
+
   const rows = SOCIAL_LABELS.map(([key, label]) => {
     const link = social[key];
     return `<tr>
@@ -114,6 +119,7 @@ function platformsTable(facts: Record<string, unknown> | null): string {
 /** قراءات تقنية من الصفحة الرئيسية: كل رقم هنا مقروء من الـ HTML. */
 function technicalTable(facts: Record<string, unknown> | null): string {
   if (!facts) return '';
+  if (facts.site_reachable === false || facts.page_unreadable === true) return '';
   const seo = (facts.seo ?? {}) as Record<string, unknown>;
   const domain = (facts.domain ?? {}) as Record<string, unknown>;
   const meta = (facts.meta ?? {}) as Record<string, unknown>;
@@ -162,8 +168,28 @@ function technicalTable(facts: Record<string, unknown> | null): string {
 }
 
 
+
+/**
+ * الصفحة مافتحتش أو رجعت فاضية؟ نقول كده بصراحة بدل ما نطبع جدول كله «مش موجود».
+ * تقرير بيقول لعميل إن موقعه من غير عنوان وهو عنده عنوان بيحرق السيلز قدامه، وده
+ * بالظبط اللي حصل أول مرة: الرابط كان لمتجر سلة بمسار، وإحنا كنا بنقرا جذر الدومين.
+ */
+function unreadableNotice(facts: Record<string, unknown> | null): string {
+  if (!facts) return '';
+  const unreadable = facts.site_reachable === false || facts.page_unreadable === true;
+  if (!unreadable) return '';
+  const note = String(facts.site_note ?? 'الصفحة مااتقريتش من عندنا.');
+  const domain = (facts.domain ?? {}) as Record<string, unknown>;
+  return `<div class="warn">
+    <b>القراءات التقنية مش متاحة لهذا العميل.</b> ${esc(note)}
+    ${domain.page ? `<div class="warn-url" dir="ltr">${esc(domain.page)}</div>` : ''}
+    <div class="warn-tail">يعني ماينفعش نقول إن الموقع ناقصه الحاجات دي — إحنا اللي ماقدرناش نقراها. افتح الرابط بنفسك قبل المكالمة.</div>
+  </div>`;
+}
+
 /** سرعة الموقع: كل رقم مقروء من الصفحة نفسها — السيرفر، الحجم، اللي بيوقف الرسم، الصور. */
 function speedTable(facts: Record<string, unknown> | null): string {
+  if (facts?.site_reachable === false || facts?.page_unreadable === true) return '';
   const sp = (facts?.speed ?? null) as Record<string, unknown> | null;
   if (!sp) return '';
   const num = (v: unknown) => (typeof v === 'number' ? v.toLocaleString(LATIN_DIGITS) : '—');
@@ -211,6 +237,7 @@ function speedTable(facts: Record<string, unknown> | null): string {
 
 /** إشارات الثقة: اللي بيحوّل الزائر لعميل، واللي غيابه بيتسمّى بالاسم. */
 function trustTable(facts: Record<string, unknown> | null): string {
+  if (facts?.site_reachable === false || facts?.page_unreadable === true) return '';
   const trust = (facts?.trust ?? null) as Record<string, boolean> | null;
   if (!trust) return '';
   const labels: [string, string][] = [
@@ -310,6 +337,10 @@ function documentHtml(input: ReportPdfInput): string {
       || r.issues?.length || r.recommendations?.length),
   );
 
+  // الاسم أحيانًا بيبقى عنوان الصفحة كامل (اتسحب كده وقت تجميع الداتا). بنقصّه في
+  // الهيدر عشان ما يبلعش الصفحة، والاسم الكامل بيفضل في سطر البيانات تحته.
+  const shortName = input.clientName.length > 48 ? `${input.clientName.slice(0, 48)}…` : input.clientName;
+
   const metaBits = [
     input.clientCode && `كود: ${esc(input.clientCode)}`,
     input.phone && `تليفون: ${esc(input.phone)}`,
@@ -320,6 +351,8 @@ function documentHtml(input: ReportPdfInput): string {
 
   const body = hasSections
     ? `
+      ${unreadableNotice(input.facts)}
+
       ${r?.summary ? `${section('الملخص التنفيذي', '')}<div class="callout">${inline(r.summary)}</div>` : ''}
 
       ${section('الحضور على المنصات', platformsTable(input.facts))}
@@ -344,6 +377,7 @@ function documentHtml(input: ReportPdfInput): string {
           : '')}
     `
     : `
+      ${unreadableNotice(input.facts)}
       ${section('الحضور على المنصات', platformsTable(input.facts))}
       ${section('قراءات تقنية من الصفحة الرئيسية', technicalTable(input.facts) + trustTable(input.facts))}
       ${section('سرعة الموقع', speedTable(input.facts))}
@@ -381,7 +415,7 @@ function documentHtml(input: ReportPdfInput): string {
   }
 
   .client-meta { font-size: 9.5pt; color: #555; margin: 0 0 3px; }
-  .client-meta span { margin-inline-end: 14px; white-space: nowrap; }
+  .client-meta span { margin-inline-end: 14px; display: inline-block; }
   .site { font-size: 9.5pt; color: #3a6ea5; }
 
   h2 {
@@ -454,6 +488,12 @@ function documentHtml(input: ReportPdfInput): string {
   }
   .rec-body { flex: 1; }
 
+  .warn {
+    background: #fdf6ec; border: 1px solid #f0dfc0; border-inline-start: 4px solid #d08700;
+    border-radius: 10px; padding: 12px 16px; margin: 0 0 10px; font-size: 10pt;
+  }
+  .warn-url { font-size: 9pt; color: #3a6ea5; margin-top: 4px; word-break: break-all; }
+  .warn-tail { font-size: 9.5pt; color: #6a5520; margin-top: 6px; }
   .note { font-size: 9pt; color: #777; margin-top: 14px; }
   footer {
     margin-top: 18px; padding-top: 10px; border-top: 1px solid #e6e6e6;
@@ -472,7 +512,7 @@ function documentHtml(input: ReportPdfInput): string {
     <header class="brand">
       <img src="${INTILLAQ_LOGO_DATA_URI}" alt="intillaq">
       <div class="kicker">انطلاق · تقرير مبدئي</div>
-      <h1>${esc(input.clientName)}</h1>
+      <h1>${esc(shortName)}</h1>
       <p class="byline">إعداد: ${esc(input.preparedBy || 'فريق انطلاق الرقمي')} · ${esc(when)}</p>
       <div><span class="pill">تحليل ورأي وتوصيات</span></div>
     </header>

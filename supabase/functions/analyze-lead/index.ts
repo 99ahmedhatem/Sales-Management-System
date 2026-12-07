@@ -138,8 +138,10 @@ async function writeWithGemini(prompt: string, signal?: AbortSignal): Promise<st
     const body = (await r.text()).slice(0, 200)
     lastNote = `${model}: ${r.status} ${body}`
 
-    // الموديل مابيعرفش thinkingConfig — نعيد نفس الموديل من غيره مرة واحدة
-    if (r.status === 400 && !thinking && /thinking/i.test(body)) {
+    // 400 والتفكير مقفول: الموديل غالبًا مابيعرفش thinkingConfig. مانعتمدش على نص
+    // الرسالة — gemini-3.5-flash-lite رد بـ «Request contains an invalid argument»
+    // من غير ما يسمّي الحقل، فالتقرير فشل. أي 400 هنا = جرّب من غيره مرة واحدة.
+    if (r.status === 400 && !thinking) {
       modelTrace.thinking_unsupported = true
       thinking = true
       i--
@@ -585,8 +587,15 @@ Deno.serve(async (req) => {
 
     const lead = claim.lead
 
-    let host = ''
-    try { host = new URL(lead.website?.startsWith('http') ? lead.website : 'https://' + lead.website).host } catch { /* ignore */ }
+    // ⚠ الصفحة اللي بنحللها هي اللي مسجّلة على العميل بمسارها، مش جذر الدومين.
+    // متجر سلة بيبقى https://salla.sa/<اسم المتجر>/ — لو شلنا المسار بنحلل موقع سلة
+    // نفسه وبنطلع تقرير عن موقع تاني خالص، وده اللي حصل فعلًا في تقرير «زد ستايل».
+    let host = '', target = ''
+    try {
+      const u = new URL(lead.website?.startsWith('http') ? lead.website : 'https://' + lead.website)
+      host = u.host
+      target = u.toString()
+    } catch { /* ignore */ }
 
     const facts: Record<string, unknown> = {
       client: { name: lead.name, company: lead.company, website: lead.website, phone: lead.phone, email: lead.email, region: lead.region, code: lead.client_code },
@@ -596,13 +605,13 @@ Deno.serve(async (req) => {
     if (host) {
       const started = Date.now()
       const [page, age, robots, sitemap] = await Promise.all([
-        fetchPage(`https://${host}/`),
+        fetchPage(target),
         domainAge(host),
         headOk(`https://${host}/robots.txt`),
         headOk(`https://${host}/sitemap.xml`),
       ])
       facts.load_ms = Date.now() - started
-      facts.domain = { host, ...(age ?? { age_years: null, note: 'مافيش بيانات RDAP للدومين ده' }) }
+      facts.domain = { host, page: target, ...(age ?? { age_years: null, note: 'مافيش بيانات RDAP للدومين ده' }) }
       if (page) {
         const html = page.html
         facts.site_reachable = true
@@ -615,8 +624,16 @@ Deno.serve(async (req) => {
         facts.speed = speedSignals(page)
         facts.trust = trustSignals(html)
         facts.html_bytes = html.length
+
+        // صفحة من غير عنوان ولا كلام = غالبًا قشرة JavaScript بتتبني في المتصفح،
+        // أو صفحة حماية. ساعتها القراءات مش ناقصة عند العميل — إحنا اللي ماقريناش.
+        const seo = facts.seo as Record<string, unknown>
+        if (!seo.title_length && (seo.words_on_page as number) < 60) {
+          facts.page_unreadable = true
+          facts.site_note = 'الصفحة رجعت شبه فاضية (غالبًا بتتبني بالجافاسكربت أو فيها حماية) — القراءات التقنية تحتها مش دليل على نقص عند العميل'
+        }
       } else {
-        facts.site_note = 'الموقع مافتحش'
+        facts.site_note = 'الصفحة مافتحتش من السيرفر بتاعنا — ممكن تكون بتحجب الزيارات الآلية'
       }
     } else {
       facts.site_note = 'مافيش موقع مسجل'
@@ -665,6 +682,7 @@ Deno.serve(async (req) => {
 - "fails": سمّي اللي غايب بالاسم — منصات سوشيال مش موجودة، إثبات اجتماعي (آراء عملاء، شعارات، دراسات حالة)، مدونة، أسئلة شائعة.
 
 قواعد مهمة جدًا:
+- لو site_reachable = false أو page_unreadable = true: **ماتقولش إن الموقع ناقصه حاجة تقنية**. قول بصراحة إن الصفحة مافتحتش أو رجعت فاضية عندنا، واكتب التقرير من اللي معاك بس (اسم العميل، الدومين، عمره). ده أهم من أي حاجة تانية: تقرير بيقول لعميل إن موقعه من غير عنوان وهو عنده عنوان بيحرق السيلز قدامه.
 - اعتمد على البيانات الموجودة تحت **بس**. أي حاجة مش موجودة قول «مافيش بيانات» صراحة.
 - **ممنوع تمامًا تخترع أرقام**: عدد متابعين، مبيعات، ترتيب في جوجل، ميزانية إعلانات، عدد زوار. البيانات دي مش معاك.
 - وجود Pixel معناه إن أداة تتبع مركّبة بس — ما يثبتش إن فيه حملة شغالة دلوقتي.

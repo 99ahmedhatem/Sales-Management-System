@@ -23,6 +23,7 @@ export interface ReportSections {
   works?: string[];
   fails?: string[];
   seo?: string;
+  site?: string;
   speed?: string;
   verdict?: string;
   issues?: { title?: string; detail?: string }[];
@@ -235,6 +236,92 @@ function speedTable(facts: Record<string, unknown> | null): string {
   </table>`;
 }
 
+/**
+ * الصفحات الداخلية اللي اتقريت فعلًا. القيمة هنا إن العميل يشوف صفحاته بالاسم:
+ * «صفحة المنتجات من غير وصف» أقوى ألف مرة من «الموقع محتاج سيو».
+ */
+function pagesTable(facts: Record<string, unknown> | null): string {
+  const pages = (facts?.pages ?? null) as Record<string, unknown>[] | null;
+  if (!pages?.length) return '';
+  const num = (v: unknown) => (typeof v === 'number' ? v.toLocaleString(LATIN_DIGITS) : '—');
+  const mark = (ok: boolean, text: string) => `<span class="${ok ? 'ok' : 'bad'}">${text}</span>`;
+
+  const rows = pages.map(p => {
+    const dead = !p.status || (p.status as number) >= 400;
+    const path = (() => {
+      try { return new URL(String(p.url)).pathname || '/'; } catch { return String(p.url); }
+    })();
+    if (dead) {
+      return `<tr>
+        <td class="t-name" dir="ltr">${esc(path)}</td>
+        <td colspan="4" class="bad">الصفحة مافتحتش من عندنا${p.status ? ` (${num(p.status)})` : ''}</td>
+      </tr>`;
+    }
+    const imgs = p.images_total as number ?? 0;
+    return `<tr>
+      <td class="t-name" dir="ltr">${esc(path)}</td>
+      <td>${p.title_length ? mark(true, `${num(p.title_length)} حرف`) : mark(false, 'مفيش')}</td>
+      <td>${p.has_description ? mark(true, 'موجود') : mark(false, 'مفيش')}</td>
+      <td>${mark((p.h1_count as number ?? 0) === 1, num(p.h1_count))}</td>
+      <td>${imgs ? mark((p.images_without_alt as number ?? 0) === 0, `${num(p.images_without_alt)} من ${num(imgs)}`) : '—'}</td>
+    </tr>`;
+  }).join('');
+
+  return `
+    <table class="grid">
+      <thead><tr><th>الصفحة</th><th>العنوان (title)</th><th>الوصف</th><th>H1</th><th>صور بدون alt</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>
+    <p class="after-table">القراءة دي على <strong>${num(pages.length + 1)}</strong> صفحة من الموقع (الرئيسية + أهم الصفحات الداخلية المرتبطة بيها)، مش عيّنة كاملة للموقع كله.</p>`;
+}
+
+/** فحوصات على مستوى الموقع كله — مش على صفحة واحدة. */
+function siteChecksTable(facts: Record<string, unknown> | null): string {
+  const c = (facts?.site_checks ?? null) as Record<string, unknown> | null;
+  if (!c) return '';
+  const num = (v: unknown) => (typeof v === 'number' ? v.toLocaleString(LATIN_DIGITS) : '—');
+  const verdict = (v: unknown, good: string, bad: string) =>
+    v == null ? '<span>مااتأكدناش</span>' : `<span class="${v ? 'ok' : 'bad'}">${v ? good : bad}</span>`;
+
+  const sitemapCell = c.sitemap_is_index != null
+    ? `فهرس فيه ${num(c.sitemap_is_index)} ملف`
+    : c.sitemap_url_count != null
+      ? (c.sitemap_url_count as number) > 0
+        ? `<span class="${(c.sitemap_url_count as number) >= 10 ? 'ok' : 'bad'}">${num(c.sitemap_url_count)} رابط</span>`
+        : '<span class="bad">فاضي</span>'
+      : '<span class="bad">مش موجود</span>';
+
+  const rows: [string, string][] = [
+    ['عدد الصفحات اللي اتقريت', num(c.pages_read)],
+    [
+      'التحويل من http لـ https',
+      verdict(c.http_redirects_to_https, 'بيتحوّل تلقائي', 'مابيتحوّلش — زيارة مكشوفة'),
+    ],
+    [
+      'رابط غلط بيرجّع 404',
+      c.missing_page_returns_404 == null
+        ? '<span>مااتأكدناش</span>'
+        : c.missing_page_returns_404
+          ? '<span class="ok">نعم</span>'
+          : `<span class="bad">لأ — بيرجّع ${num(c.missing_page_status)}، فجوجل بيفهرس صفحات وهمية</span>`,
+    ],
+    ['خريطة الموقع (sitemap.xml)', sitemapCell],
+    ['robots.txt بيدلّ على الخريطة', verdict(c.robots_names_sitemap, 'نعم', 'لأ')],
+    [
+      'robots.txt بيمنع الموقع كله',
+      c.robots_blocks_everything == null
+        ? '<span>مااتأكدناش</span>'
+        : c.robots_blocks_everything
+          ? '<span class="bad">نعم — ده بيقفل الموقع على جوجل</span>'
+          : '<span class="ok">لأ</span>',
+    ],
+  ];
+
+  return `<table class="grid two">
+    <tbody>${rows.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${v}</td></tr>`).join('')}</tbody>
+  </table>`;
+}
+
 /** إشارات الثقة: اللي بيحوّل الزائر لعميل، واللي غيابه بيتسمّى بالاسم. */
 function trustTable(facts: Record<string, unknown> | null): string {
   if (facts?.site_reachable === false || facts?.page_unreadable === true) return '';
@@ -333,7 +420,7 @@ function documentHtml(input: ReportPdfInput): string {
   const works = r?.works ?? [];
   const fails = r?.fails ?? [];
   const hasSections = Boolean(
-    r && (r.summary || works.length || fails.length || r.seo || r.speed || r.verdict
+    r && (r.summary || works.length || fails.length || r.seo || r.site || r.speed || r.verdict
       || r.issues?.length || r.recommendations?.length),
   );
 
@@ -349,11 +436,19 @@ function documentHtml(input: ReportPdfInput): string {
     input.owner && `المسؤول: ${esc(input.owner)}`,
   ].filter(Boolean) as string[];
 
+  // مصدر الأرقام: بيتغيّر بتغيّر عدد الصفحات اللي اتقريت فعلاً، فالملاحظة ما تدّعيش
+  // قراءة أوسع من اللي حصل.
+  const pagesRead = Number(((input.facts?.site_checks ?? {}) as Record<string, unknown>).pages_read ?? 0);
+  const readScope = pagesRead > 1
+    ? `${pagesRead.toLocaleString(LATIN_DIGITS)} صفحات من الموقع`
+    : 'الصفحة الرئيسية للموقع';
+  const provenance = `<p class="note">ملاحظة: كل الأرقام أعلاه مقروءة آليًا من ${readScope} بتاريخ ${esc(when)}، وقابلة للتغيّر. وجود بكسل تتبع معناه إن الأداة مركّبة — مش دليل على حملة شغالة دلوقتي.</p>`;
+
   const body = hasSections
     ? `
       ${unreadableNotice(input.facts)}
 
-      ${r?.summary ? `${section('الملخص التنفيذي', '')}<div class="callout">${inline(r.summary)}</div>` : ''}
+      ${r?.summary ? section('الملخص التنفيذي', `<div class="callout">${inline(r.summary)}</div>`) : ''}
 
       ${section('الحضور على المنصات', platformsTable(input.facts))}
 
@@ -361,7 +456,10 @@ function documentHtml(input: ReportPdfInput): string {
 
       ${section('التشخيص: ما الذي يعمل وما الذي لا يعمل', diagnosisHtml(works, fails))}
 
-      ${r?.seo ? `${section('تحليل السيو', '')}<p>${inline(r.seo)}</p>` : ''}
+      ${r?.seo ? section('تحليل السيو', `<p>${inline(r.seo)}</p>`) : ''}
+
+      ${section('الموقع ككل والمشاكل اللي فيه',
+        (r?.site ? `<p>${inline(r.site)}</p>` : '') + pagesTable(input.facts) + siteChecksTable(input.facts))}
 
       ${section('سرعة الموقع', (r?.speed ? `<p>${inline(r.speed)}</p>` : '') + speedTable(input.facts))}
 
@@ -371,17 +469,22 @@ function documentHtml(input: ReportPdfInput): string {
 
       ${section('التوصيات — بالأولوية', recommendationsHtml(r?.recommendations ?? []))}
 
-      ${section('أسئلة يسألها السيلز في المكالمة',
-        (r?.questions ?? []).length
-          ? `<ul class="qs">${(r?.questions ?? []).map(q => `<li>${inline(q)}</li>`).join('')}</ul>`
-          : '')}
+      <div class="tail">
+        ${section('أسئلة يسألها السيلز في المكالمة',
+          (r?.questions ?? []).length
+            ? `<ul class="qs">${(r?.questions ?? []).map(q => `<li>${inline(q)}</li>`).join('')}</ul>`
+            : '')}
+        ${provenance}
+      </div>
     `
     : `
       ${unreadableNotice(input.facts)}
       ${section('الحضور على المنصات', platformsTable(input.facts))}
       ${section('قراءات تقنية من الصفحة الرئيسية', technicalTable(input.facts) + trustTable(input.facts))}
+      ${section('الموقع ككل والمشاكل اللي فيه', pagesTable(input.facts) + siteChecksTable(input.facts))}
       ${section('سرعة الموقع', speedTable(input.facts))}
       ${legacyMarkdown(input.reportMd || 'مفيش تحليل مكتوب في التقرير ده.')}
+      ${provenance}
     `;
 
   return `<!doctype html>
@@ -390,7 +493,7 @@ function documentHtml(input: ReportPdfInput): string {
 <meta charset="utf-8">
 <title>تقرير — ${esc(input.clientName)}</title>
 <style>
-  @page { size: A4; margin: 14mm 12mm; }
+  @page { size: A4; margin: 14mm 12mm 20mm; }
   * { box-sizing: border-box; }
   body {
     margin: 0; color: ${INK}; background: #fff;
@@ -495,8 +598,16 @@ function documentHtml(input: ReportPdfInput): string {
   .warn-url { font-size: 9pt; color: #3a6ea5; margin-top: 4px; word-break: break-all; }
   .warn-tail { font-size: 9.5pt; color: #6a5520; margin-top: 6px; }
   .note { font-size: 9pt; color: #777; margin-top: 14px; }
+  /* آخر قسم والملاحظة بيمشوا مع بعض: ورقة فيها سطر الملاحظة لوحده شكلها غلطة. */
+  .tail { page-break-inside: avoid; break-inside: avoid; }
+  /* الفوتر بيتكرر تحت كل صفحة بدل ما يتزحلق لصفحة لوحده: position fixed في
+     الطباعة معناها «على كل ورقة»، والهامش السفلي في @page محجوز ليه. من غير كده
+     أي زيادة في المحتوى بتخلّي آخر ورقة فيها الفوتر بس — وده حصل فعلاً مرتين.
+     ⚠ ممنوع أي باك-تيك جوه نص الـ HTML ده: الملف كله تمبليت واحد، والباك-تيك
+     بيقفله في النص وبيكسر البناء. */
   footer {
-    margin-top: 18px; padding-top: 10px; border-top: 1px solid #e6e6e6;
+    position: fixed; inset-inline: 0; bottom: 0;
+    padding-top: 6px; border-top: 1px solid #e6e6e6;
     font-size: 8.5pt; color: #888;
     display: flex; justify-content: space-between; gap: 12px;
   }
@@ -521,8 +632,6 @@ function documentHtml(input: ReportPdfInput): string {
     ${input.website ? `<p class="client-meta site" dir="ltr">${esc(input.website)}</p>` : ''}
 
     ${body}
-
-    <p class="note">ملاحظة: كل الأرقام أعلاه مقروءة آليًا من الصفحة الرئيسية للموقع بتاريخ ${esc(when)}، وقابلة للتغيّر. وجود بكسل تتبع معناه إن الأداة مركّبة — مش دليل على حملة شغالة دلوقتي.</p>
 
     <footer>
       <span><b>INTILLAQ</b> · intillaq.com</span>

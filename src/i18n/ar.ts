@@ -1467,5 +1467,6 @@ export const ar: Record<string, string> = {
   "Recommendations, by priority": "التوصيات — بالأولوية",
   "Questions for the call": "أسئلة يسألها السيلز في المكالمة",
   "SEO analysis": "تحليل السيو",
+  "The whole site and its problems": "الموقع ككل والمشاكل اللي فيه",
   "Site speed": "سرعة الموقع",
 };

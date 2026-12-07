@@ -227,6 +227,7 @@ function ReportView({ r }: { r: ReportSections }) {
       ) : null}
 
       {r.seo && (<><Head>{t('SEO analysis')}</Head><p className="mb-2">{r.seo}</p></>)}
+      {r.site && (<><Head>{t('The whole site and its problems')}</Head><p className="mb-2">{r.site}</p></>)}
       {r.speed && (<><Head>{t('Site speed')}</Head><p className="mb-2">{r.speed}</p></>)}
 
       {r.verdict && (

@@ -29,7 +29,7 @@ async function callGemini(
 ): Promise<Response> {
   // deno-lint-ignore no-explicit-any
   const generationConfig: Record<string, any> = {
-    maxOutputTokens: 2000, temperature: 0.3,
+    maxOutputTokens: 2600, temperature: 0.3,
     // JSON mode: التقرير بيترسم من حقول ثابتة، فأي انحراف في تنسيق الموديل كان بيكسر الشكل.
     responseMimeType: 'application/json',
   }
@@ -209,6 +209,7 @@ function parseReport(raw: string): Record<string, unknown> | null {
     works: strList(obj.works),
     fails: strList(obj.fails),
     seo: str(obj.seo, 1500),
+    site: str(obj.site, 1800),
     speed: str(obj.speed, 1500),
     verdict: str(obj.verdict, 1200),
     issues: pairList(obj.issues),
@@ -217,7 +218,7 @@ function parseReport(raw: string): Record<string, unknown> | null {
   }
   // فاضي خالص = الموديل مارجّعش حاجة مفيدة
   const empty = !out.summary && !out.works.length && !out.fails.length && !out.verdict
-    && !out.seo && !out.speed && !out.issues.length && !out.recommendations.length
+    && !out.seo && !out.site && !out.speed && !out.issues.length && !out.recommendations.length
   return empty ? null : out
 }
 
@@ -234,6 +235,7 @@ function renderMarkdown(r: Record<string, unknown>): string {
   if (works.length) parts.push(`## يعمل جيدًا\n${works.map(w => `- ${w}`).join('\n')}`)
   if (fails.length) parts.push(`## لا يعمل\n${fails.map(f => `- ${f}`).join('\n')}`)
   if (r.seo) parts.push(`## تحليل السيو\n${r.seo}`)
+  if (r.site) parts.push(`## تحليل الموقع ككل\n${r.site}`)
   if (r.speed) parts.push(`## سرعة الموقع\n${r.speed}`)
   if (r.verdict) parts.push(`## الخلاصة\n${r.verdict}`)
   if (issues.length) {
@@ -252,7 +254,7 @@ function renderMarkdown(r: Record<string, unknown>): string {
 const MAX_BYTES = 500_000
 
 /** أقصى وقت نستناه الموديل. أقل من حد الفنكشن بفارق كبير عشان نضمن إننا نكتب النتيجة. */
-const MODEL_BUDGET_MS = 110_000
+const MODEL_BUDGET_MS = 100_000
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -531,6 +533,83 @@ async function headOk(url: string, ms = 4000): Promise<boolean> {
   } catch { return false } finally { clearTimeout(t) }
 }
 
+/** حالة رد مجرّدة لرابط واحد — بنستخدمها في فحص 404 والتحويل لـ https. */
+async function statusOf(url: string, ms = 5000, redirect: RequestRedirect = 'follow') {
+  const ctl = new AbortController()
+  const t = setTimeout(() => ctl.abort(), ms)
+  try {
+    const r = await fetch(url, { signal: ctl.signal, redirect, headers: { 'User-Agent': 'Mozilla/5.0 (compatible; SiteAnalysisBot/1.0)' } })
+    let body = ''
+    if (redirect === 'follow') {
+      try { body = (await r.text()).slice(0, 4000) } catch { /* ignore */ }
+    } else {
+      try { await r.body?.cancel() } catch { /* ignore */ }
+    }
+    return { status: r.status, final: r.url, location: r.headers.get('location'), body }
+  } catch { return null } finally { clearTimeout(t) }
+}
+
+/** عدد الروابط اللي في الـ sitemap — وجوده وحده مابيقولش إنه فيه حاجة. */
+async function sitemapUrls(host: string): Promise<number | null> {
+  const r = await statusOf(`https://${host}/sitemap.xml`, 5000)
+  if (!r || r.status >= 400) return null
+  const locs = (r.body.match(/<loc>/gi) ?? []).length
+  const nested = (r.body.match(/<sitemap>/gi) ?? []).length
+  // sitemap فهرس: الأرقام الحقيقية في الملفات اللي جوه، فبنرجّع عدد الملفات بالسالب كإشارة
+  return nested ? -nested : locs
+}
+
+/**
+ * روابط داخلية من الصفحة الرئيسية → أهم الصفحات. بنختار مسارات **مختلفة الجذر**
+ * (قسم، منتج، من نحن، تواصل) عشان القراءة تمثّل الموقع مش نفس القالب ١٠ مرات.
+ * بنكتفي بتلاتة: كل صفحة زيادة وقت، والفنكشن عندها حد وقت صارم.
+ */
+function pickInternalPages(html: string, target: string, max = 3): string[] {
+  let base: URL
+  try { base = new URL(target) } catch { return [] }
+  const seenRoot = new Set<string>()
+  const out: string[] = []
+
+  for (const m of html.matchAll(/<a\b[^>]*href\s*=\s*["']([^"']+)["']/gi)) {
+    const href = m[1]
+    if (/^(?:#|mailto:|tel:|javascript:|data:)/i.test(href)) continue
+    let u: URL
+    try { u = new URL(href, base) } catch { continue }
+    if (u.host !== base.host) continue
+    if (!/^https?:$/.test(u.protocol)) continue
+    if (/\.(?:jpg|jpeg|png|webp|gif|svg|pdf|zip|css|js|xml|ico)$/i.test(u.pathname)) continue
+    u.hash = ''
+    if (u.toString() === base.toString()) continue
+    // أول جزء من المسار بعد مسار الصفحة اللي بنقرأها — ده «القسم»
+    const rel = u.pathname.replace(base.pathname, '').replace(/^\/+/, '')
+    const root = rel.split('/')[0] || u.pathname
+    if (!root || seenRoot.has(root)) continue
+    seenRoot.add(root)
+    out.push(u.toString())
+    if (out.length >= max) break
+  }
+  return out
+}
+
+/** قراءة سريعة لصفحة داخلية: الحد الأدنى اللي يقول إن الصفحة دي مظبوطة ولا لأ. */
+function pageSummary(url: string, page: FetchedPage) {
+  const s = seoSignals(page.html)
+  return {
+    url,
+    status: page.status,
+    ttfb_ms: page.ttfb_ms,
+    page_kb: Math.round(page.bytes / 1024),
+    title_length: s.title_length,
+    has_description: s.has_description,
+    h1_count: s.h1_count,
+    words_on_page: s.words_on_page,
+    images_without_alt: s.images_without_alt,
+    images_total: s.images_total,
+    blocks_indexing: s.blocks_indexing,
+    has_schema: s.has_schema,
+  }
+}
+
 // عمر الدومين من RDAP (مجاني، بدون مفتاح)
 async function domainAge(host: string) {
   const base = host.replace(/^www\./, '')
@@ -625,6 +704,38 @@ Deno.serve(async (req) => {
         facts.trust = trustSignals(html)
         facts.html_bytes = html.length
 
+        // الموقع كله، مش الصفحة الرئيسية بس: أهم تلات صفحات داخلية + فحوصات على
+        // مستوى الموقع (التحويل لـ https، صفحة 404، حجم الـ sitemap، robots).
+        // كل ده متوازي وبمهل قصيرة — الفنكشن عندها حد وقت صارم.
+        const inner = pickInternalPages(html, target)
+        const [innerPages, probe, insecure, smUrls, robotsBody] = await Promise.all([
+          Promise.all(inner.map(u => fetchPage(u, 6000).then(p => (p ? pageSummary(u, p) : { url: u, status: 0 })))),
+          statusOf(`https://${host}/intillaq-404-probe-${Date.now()}`, 5000),
+          statusOf(`http://${host}/`, 5000, 'manual'),
+          sitemapUrls(host),
+          statusOf(`https://${host}/robots.txt`, 4000),
+        ])
+
+        facts.pages = innerPages
+        facts.site_checks = {
+          pages_read: innerPages.length + 1,
+          // الصفحة الرئيسية تمشي على https أصلاً (إحنا طلبناها كده)، والسؤال هو:
+          // اللي بيكتب الدومين من غير https بيتحوّل ولا بيقعد على اتصال مكشوف؟
+          http_redirects_to_https: insecure
+            ? (insecure.status >= 300 && insecure.status < 400
+              && /^https:/i.test(insecure.location ?? ''))
+            : null,
+          // رابط مش موجود لازم يرجّع 404. لو رجّع 200 يبقى جوجل بيفهرس صفحات وهمية.
+          missing_page_returns_404: probe ? probe.status === 404 : null,
+          missing_page_status: probe?.status ?? null,
+          sitemap_url_count: smUrls != null && smUrls >= 0 ? smUrls : null,
+          sitemap_is_index: smUrls != null && smUrls < 0 ? -smUrls : null,
+          robots_blocks_everything: robotsBody
+            ? /^\s*disallow:\s*\/\s*$/im.test(robotsBody.body) && !/^\s*allow:/im.test(robotsBody.body)
+            : null,
+          robots_names_sitemap: robotsBody ? /^\s*sitemap:/im.test(robotsBody.body) : null,
+        }
+
         // صفحة من غير عنوان ولا كلام = غالبًا قشرة JavaScript بتتبني في المتصفح،
         // أو صفحة حماية. ساعتها القراءات مش ناقصة عند العميل — إحنا اللي ماقريناش.
         const seo = facts.seo as Record<string, unknown>
@@ -667,6 +778,7 @@ Deno.serve(async (req) => {
   "works": ["٣ لـ ٥ حاجات شغالة فعلًا، كل واحدة سطر قصير"],
   "fails": ["٣ لـ ٥ حاجات ناقصة أو مش شغالة، كل واحدة سطر قصير"],
   "seo": "فقرة تحليل السيو بالأرقام اللي في البيانات.",
+  "site": "فقرة تحليل الموقع ككل ومشاكله: الصفحات الداخلية اللي اتقريت (pages)، وفحوصات site_checks.",
   "speed": "فقرة تحليل سرعة الموقع بالأرقام اللي في البيانات.",
   "verdict": "فقرة الخلاصة: إيه السقف الحالي للنمو، وإيه اللي لو اتعمل هيفكّه.",
   "issues": [{ "title": "اسم المشكلة التقنية", "detail": "شرح بالأرقام اللي في البيانات" }],
@@ -677,6 +789,7 @@ Deno.serve(async (req) => {
 شروط المحتوى:
 - "seo": فقرة تحليل سيو: فهرسة (robots/sitemap/noindex/canonical)، العناوين (title وH1 وH2)، وصف الصفحة، الصور والنص البديل، البيانات المنظّمة (Schema)، الربط الداخلي، وجاهزية الموبايل (viewport). قول الكويس والوحش بالأرقام.
 - "speed": فقرة تحليل سرعة: زمن أول بايت (ttfb_ms = سرعة السيرفر)، حجم الصفحة، الضغط، السكربتات اللي بتوقف الرسم، الصور (lazy loading وأبعاد محدّدة وصيغ حديثة)، وعدد النطاقات الخارجية. اربط كل رقم بأثره على الزائر والترتيب — مش مجرد سرد.
+- "site": فقرة عن الموقع كله ومشاكله، مش الصفحة الرئيسية بس. اتكلم عن: الصفحات الداخلية في pages (كل صفحة ليها status وعنوان وH1 وعدد كلمات وصور من غير alt — قول الصفحة اللي ناقصة إيه بالاسم والرابط)، التناسق بين الصفحات (عنوان أو وصف ناقص في صفحة وموجود في غيرها = قالب مش مكمّل)، التحويل من http لـ https، هل الرابط الغلط بيرجّع 404 صح ولا 200، حجم الـ sitemap (عدد الروابط — لو صغير قوي يعني أغلب الموقع مش معروف لجوجل)، وrobots. لو عدد الصفحات اللي اتقريت قليل قول كده بصراحة.
 - "issues": ٣ لـ ٥ مشاكل تقنية محدّدة **بأرقام من البيانات** (صور من غير نص بديل، طول وصف الصفحة، H1، Schema، sitemap، robots، سكربتات بتوقف الرسم، زمن أول بايت). دي اللي بتثبت إن اللي كاتب التقرير فاحص فعلًا.
 - "recommendations": ٤ لـ ٦ توصيات مرتّبة بالأولوية، الأهم الأول.
 - "fails": سمّي اللي غايب بالاسم — منصات سوشيال مش موجودة، إثبات اجتماعي (آراء عملاء، شعارات، دراسات حالة)، مدونة، أسئلة شائعة.

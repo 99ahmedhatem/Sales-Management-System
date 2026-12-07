@@ -56,6 +56,7 @@ export default function InsightsDashboard({ role }: { role: Role }) {
   const [board, setBoard] = useState<Section>(blank([]));
   const [attention, setAttention] = useState<Section>(blank([]));
   const [payroll, setPayroll] = useState<Section>(blank([]));
+  const [outreach, setOutreach] = useState<Section>(blank([]));
 
   const from = monthStart(month);
   const to = monthEnd(month);
@@ -87,6 +88,7 @@ export default function InsightsDashboard({ role }: { role: Role }) {
       run(setBoard, () => supabase.rpc('get_leaderboard', { p_month: from }), arr),
       run(setAttention, () => supabase.rpc('get_attention_items'), arr),
       run(setPayroll, () => supabase.rpc('get_payroll', { p_month: from }), arr),
+      run(setOutreach, () => supabase.rpc('contact_funnel', { p_from: from, p_to: to }), arr),
     ]);
   }, [from, to]);
 
@@ -337,6 +339,35 @@ export default function InsightsDashboard({ role }: { role: Role }) {
             rows={[...payroll.data].sort((a, b) => Number(b.total_sar) - Number(a.total_sar)).map(r => ({ label: r.full_name, value: Number(r.total_sar), sub: `${t("Commission")} ${nf(r.commission_sar)}` }))} />
         ))}
       </Panel>}
+
+      {/* Outreach funnel: contacted → replied → interested, per person.
+          The RPC existed for months with no screen, so nobody could see where
+          the drop happens — only how many calls were made. */}
+      <Panel
+        title={t("Outreach funnel")}
+        hint={t("Contacted → replied → interested, for the selected month")}
+      >
+        <Status s={outreach} />
+        {ready(outreach) && (outreach.data.length === 0 ? <Empty text={t("Nobody contacted a client in this month.")} /> : tableView ? (
+          <SimpleTable
+            head={[t("Employee"), t("Contacted"), t("Replied"), t("Reply rate"), t("Interested"), t("Not interested"), t("Avg hours to reply")]}
+            rows={outreach.data.map(r => [
+              r.full_name, nf(r.sent), nf(r.replied),
+              r.sent ? `${nf(r.reply_rate)}%` : '—',
+              nf(r.interested), nf(r.not_interested),
+              r.avg_hours_to_reply == null ? '—' : nf(r.avg_hours_to_reply),
+            ])} />
+        ) : (
+          <HBars color={CHART_COLORS[1]} unit={t("clients")}
+            rows={[...outreach.data].sort((a, b) => Number(b.sent) - Number(a.sent)).map(r => ({
+              label: r.full_name,
+              value: Number(r.sent),
+              // النسبة لوحدها بتكدب على عدد صغير: «١٠٠٪ ردّ» من رسالة واحدة مش إنجاز،
+              // فبنكتب الأصل جنبها دايمًا بدل ما نعرض النسبة مجرّدة.
+              sub: `${t("Replied")} ${nf(r.replied)} · ${t("Interested")} ${nf(r.interested)}`,
+            }))} />
+        ))}
+      </Panel>
 
       {/* Installments: overdue + due in the next 14 days */}
       <InstallmentsOverview />

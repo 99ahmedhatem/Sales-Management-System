@@ -1,6 +1,7 @@
 import { AnimatedNumber, TableSkeleton } from '../shared/motion';
 import { useState, useEffect, useRef } from 'react';
 import { supabase } from '../../supabaseClient';
+import ReassignLeadsModal from '../shared/ReassignLeadsModal';
 import { User, Role } from '../../data/mockData';
 import { ActionMenu, Avatar, Badge, Button, Card, EmptyState, Modal, Pagination, SearchInput, Select, StatusBadge, Table, Td, Toggle, Tr, useConfirm } from '../ui';
 import { toast } from '../shared/toast';
@@ -52,6 +53,7 @@ export default function AdminUsers({ userId: myId }: { userId: string }) {
   const clientsRequestId = useRef(0);
   const [newUser, setNewUser] = useState(EMPTY_NEW_USER);
   const [editUser, setEditUser] = useState<User | null>(null);
+  const [reassignUser, setReassignUser] = useState<User | null>(null);
   const [editForm, setEditForm] = useState<EditForm>(EMPTY_EDIT);
   const [editInitial, setEditInitial] = useState<EditForm>(EMPTY_EDIT);
   const [editTeamMembers, setEditTeamMembers] = useState(0);
@@ -647,13 +649,25 @@ export default function AdminUsers({ userId: myId }: { userId: string }) {
                 <p className="text-[#6b6b6b] text-[11px] leading-relaxed">{t('Changing the role or rates only affects new deals; approved deals keep the rates they were approved with.')}</p>
               </>
             )}
-            <div className="flex gap-2 pt-2">
+            <div className="flex flex-wrap gap-2 pt-2">
               <Button variant="primary" disabled={editLoading || editSaving || !editForm.fullName.trim()} onClick={saveEdit}>{editSaving ? t('Saving…') : t('Save')}</Button>
               <Button variant="ghost" onClick={() => setEditUser(null)}>{t('Cancel')}</Button>
+              {/* موظف بيسيب الشغل: عملاءه لازم يتنقلوا، وإلا بيفضلوا متعلّقين باسمه ومحدش بيشوفهم */}
+              <Button variant="secondary" className="ms-auto" onClick={() => { setReassignUser(editUser); setEditUser(null); }}>
+                {t('Move clients')}
+              </Button>
             </div>
           </div>
         )}
       </Modal>
+
+      <ReassignLeadsModal
+        open={!!reassignUser}
+        onClose={() => setReassignUser(null)}
+        fromUserId={reassignUser?.id ?? ''}
+        fromUserName={reassignUser?.fullName ?? ''}
+        onDone={() => void loadUsers()}
+      />
 
       <Modal open={!!detailUser} onClose={() => setDetailUser(null)} title="User Login Details">
         {detailUser && (

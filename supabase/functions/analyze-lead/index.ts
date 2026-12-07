@@ -256,6 +256,10 @@ const MAX_BYTES = 500_000
 /** أقصى وقت نستناه الموديل. أقل من حد الفنكشن بفارق كبير عشان نضمن إننا نكتب النتيجة. */
 const MODEL_BUDGET_MS = 100_000
 
+/** نصيب Gemini من المهلة. الباقي محجوز لـ Claude لو جوجل زنقت — من غير الحجز ده، جوجل
+ *  بتاكل الوقت كله والبديل مابيتندهلوش أصلاً. */
+const GEMINI_BUDGET_MS = 68_000
+
 const cors = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, apikey, x-client-info, content-type',
@@ -814,13 +818,51 @@ ${JSON.stringify(promptFacts, null, 2)}`
     // الفنكشن عنده حد وقت صارم؛ لما بيتعداه بيتقتل وبيرجّع 546 من غير ما السطر يتكتب،
     // فالتقرير بيفضل «بيشتغل» لحد ما 079 يقفله. فبنحط مهلة بتاعتنا أقصر: لو الموديل
     // اتأخر بنكتب الحقائق ونقول إن الصياغة اتأخرت، بدل ما نضيّع الشغل كله.
+    //
+    // ⚠ والترتيب سلسلة مش اختيار: قبل كده كان `if (GEMINI_KEY) ... else if (ANTHROPIC_KEY)`،
+    // يعني وجود مفتاح جوجل كان بيلغي Claude خالص — فلما جوجل تزنق، التقرير بيطلع حقائق
+    // من غير صياغة وClaude قاعد مستني مايتندهلوش. دلوقتي: Gemini الأول (مجاني) بمهلة
+    // أقصر، ولو وقع ولسه فيه وقت، Claude بياخد اللي فاضل، وبعدين الحقائق لوحدها.
     const modelCtl = new AbortController()
     const modelTimer = setTimeout(() => modelCtl.abort(), MODEL_BUDGET_MS)
+    const modelBegan = Date.now()
     try {
       let raw = ''
-      if (GEMINI_KEY) raw = await writeWithGemini(prompt, modelCtl.signal)
-      else if (ANTHROPIC_KEY) raw = await writeWithClaude(prompt, modelCtl.signal)
-      else raw = ''
+      if (GEMINI_KEY) {
+        // مهلة جوجل لوحدها، عشان يفضل وقت لـ Claude لو جوجل خذلتنا
+        const geminiCtl = new AbortController()
+        const onStop = () => geminiCtl.abort()
+        modelCtl.signal.addEventListener('abort', onStop, { once: true })
+        const geminiTimer = setTimeout(() => geminiCtl.abort(), GEMINI_BUDGET_MS)
+        try {
+          raw = await writeWithGemini(prompt, geminiCtl.signal)
+        } catch (geminiError) {
+          modelTrace.gemini_failed = String((geminiError as Error)?.message ?? geminiError).slice(0, 200)
+          // المهلة الكلية خلصت فعلاً؟ خلاص، مفيش وقت لحد تاني
+          if (modelCtl.signal.aborted) throw geminiError
+          if (!ANTHROPIC_KEY) throw geminiError
+        } finally {
+          clearTimeout(geminiTimer)
+          modelCtl.signal.removeEventListener('abort', onStop)
+        }
+      }
+
+      if (!raw && ANTHROPIC_KEY && !modelCtl.signal.aborted) {
+        modelTrace.fallback = 'claude'
+        const began = Date.now()
+        try {
+          raw = await writeWithClaude(prompt, modelCtl.signal)
+          modelTrace.provider = 'claude'
+          modelTrace.model = MODEL
+          modelTrace.claude_ms = Date.now() - began
+        } catch (claudeError) {
+          modelTrace.claude_failed = String((claudeError as Error)?.message ?? claudeError).slice(0, 200)
+          modelTrace.claude_ms = Date.now() - began
+          throw claudeError
+        }
+      }
+
+      modelTrace.stage_ms = Date.now() - modelBegan
 
       if (!raw) {
         report = '⚠ مفيش مفتاح موديل (GEMINI_API_KEY أو ANTHROPIC_API_KEY) في أسرار Supabase، فالصياغة مااتعملتش. الحقائق المجمّعة من الموقع محفوظة تحت وهي الأهم.'
@@ -833,7 +875,11 @@ ${JSON.stringify(promptFacts, null, 2)}`
       const aborted = modelCtl.signal.aborted
       report = aborted
         ? '⚠ الحقائق اتجمعت تمام، بس الموديل اتأخر أكتر من المهلة فالصياغة مااتعملتش. اضغط «تقرير جديد» وهي غالبًا هتعدي — الحقائق تحت زي ما هي.'
-        : `⚠ الحقائق اتجمعت تمام، بس الصياغة فشلت:\n\n\`${String((modelError as Error)?.message ?? modelError).slice(0, 300)}\`\n\nالحقائق المجمّعة من الموقع تحت.`
+        // لما الاتنين يقعوا، السطر لازم يقول الاتنين: رسالة Claude لوحدها بتخلّي اللي
+        // بيقرا يفتكر إن المشكلة في Claude، وهو أصلاً كان البديل بعد ما جوجل وقعت.
+        : `⚠ الحقائق اتجمعت تمام، بس الصياغة فشلت:\n\n${
+          modelTrace.gemini_failed ? `· Gemini: ${String(modelTrace.gemini_failed).slice(0, 200)}\n` : ''
+        }· ${String((modelError as Error)?.message ?? modelError).slice(0, 250)}\n\nالحقائق المجمّعة من الموقع تحت.`
     } finally {
       clearTimeout(modelTimer)
     }

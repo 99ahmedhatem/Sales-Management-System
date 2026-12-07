@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from '../../supabaseClient';
 import { InstallmentsOverview } from './Installments';
 import WebsiteChecks from './WebsiteChecks';
+import { useReveal } from '../../lib/motion';
 import { usePermissions } from '../../hooks/usePermissions';
 import { useI18n } from '../../i18n/I18nProvider';
 import {
@@ -57,6 +58,9 @@ export default function InsightsDashboard({ role }: { role: Role }) {
   const [attention, setAttention] = useState<Section>(blank([]));
   const [payroll, setPayroll] = useState<Section>(blank([]));
   const [outreach, setOutreach] = useState<Section>(blank([]));
+
+  // اللوحات بتظهر متدرّجة وهي بتقرّب من الشاشة — بيتقفل لوحده مع prefers-reduced-motion
+  const revealRef = useReveal<HTMLDivElement>([month, role]);
 
   const from = monthStart(month);
   const to = monthEnd(month);
@@ -155,7 +159,7 @@ export default function InsightsDashboard({ role }: { role: Role }) {
   const num = (v: unknown) => (v == null || Number.isNaN(Number(v)) ? nf(null) : <AnimatedNumber value={Number(v)} format={n => nf(n)} />);
 
   return (
-    <div className="p-4 md:p-6 space-y-4">
+    <div ref={revealRef} className="p-4 md:p-6 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-lg font-semibold text-[#e5e5e5]">{t("Insights")}</h1>

@@ -222,7 +222,7 @@ export function Modal({ open, onClose, title, children }: { open: boolean; onClo
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center" role="dialog" aria-modal="true" aria-label={t(title)}>
       <div className="absolute inset-0 bg-black/70 anim-backdrop" onClick={onClose} />
-      <div className="relative bg-[#161616] border border-[#262626] rounded-xl w-full max-w-lg mx-4 max-h-[90vh] overflow-y-auto anim-modal">
+      <div data-lenis-prevent className="relative bg-[#161616] border border-[#262626] rounded-xl w-full max-w-lg mx-4 max-h-[90vh] overflow-y-auto anim-modal">
         <div className="flex items-center justify-between p-5 border-b border-[#262626]">
           <h3 className="text-white font-semibold">{t(title)}</h3>
           <button onClick={onClose} aria-label={t('Close')} className="text-[#6b6b6b] hover:text-white transition-colors text-xl leading-none">&times;</button>
@@ -326,7 +326,7 @@ export const tableScroll = 'overflow-auto max-h-[calc(100vh-12rem)]';
 export function Table({ headers, children, pageScroll = false }: { headers: string[]; children: ReactNode; pageScroll?: boolean }) {
   const { t } = useI18n();
   return (
-    <div className={pageScroll ? 'overflow-x-auto' : tableScroll}>
+    <div data-lenis-prevent className={pageScroll ? 'overflow-x-auto' : tableScroll}>
       <table className="w-full text-sm anim-rows">
         <thead className={pageScroll ? undefined : stickyHead}>
           <tr className="border-b border-[#262626]">

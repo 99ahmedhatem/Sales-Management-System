@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { supabase } from '../supabaseClient';
 import { LanguageSwitch, useI18n } from '../i18n/I18nProvider';
+import { useLoginIntro } from '../lib/loginIntro';
 
 export default function Login() {
   const { t } = useI18n();
@@ -51,26 +52,29 @@ export default function Login() {
     setLoading(false);
   };
 
+  // دخول الشاشة: الشعار ثم العنوان كلمة كلمة ثم الفورم — مرة واحدة عند الفتح
+  const intro = useLoginIntro(mode);
+
   return (
     <div className="min-h-screen bg-[#0c0c0c] flex items-center justify-center p-4">
-      <div className="w-full max-w-sm">
+      <div ref={intro} className="w-full max-w-sm">
         <div className="flex justify-end mb-4"><LanguageSwitch /></div>
         {/* Brand */}
         <div className="text-center mb-8">
-          <div className="inline-flex items-center gap-2 mb-4">
+          <div data-intro-logo className="inline-flex items-center gap-2 mb-4">
             <div className="w-9 h-9 bg-[#dfff03] rounded-md flex items-center justify-center overflow-hidden">
               <span className="text-black font-black text-2xl leading-none tracking-[-0.15em]">N</span>
             </div>
             <span className="text-white font-bold text-xl tracking-tight lowercase">intillaq</span>
           </div>
-          <h1 className="text-white font-semibold text-xl">
+          <h1 data-intro-title className="text-white font-semibold text-xl">
             {mode === 'signin' ? t('Sign in to your account') : t('Create the admin account')}
           </h1>
-          <p className="text-[#6b6b6b] text-sm mt-1">{t('Sales & Telesales Management System')}</p>
+          <p data-intro-sub className="text-[#6b6b6b] text-sm mt-1">{t('Sales & Telesales Management System')}</p>
         </div>
 
         {/* Form */}
-        <div className="bg-[#161616] border border-[#262626] rounded-xl p-6">
+        <div data-intro-card className="bg-[#161616] border border-[#262626] rounded-xl p-6">
           <form onSubmit={mode === 'signin' ? handleSignIn : handleSignUp} className="space-y-4">
             <div>
               <label className="block text-xs font-medium text-[#a0a0a0] mb-1.5 uppercase tracking-wide">{t('Username or Email')}</label>

@@ -1,4 +1,5 @@
 import { ReactNode, useEffect, useRef, useState } from 'react';
+import { usePageEnter } from '../../lib/motion';
 
 function prefersReducedMotion() {
   return typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -43,10 +44,16 @@ export function AnimatedNumber({
   return <span className={className}>{format(shown)}</span>;
 }
 
-/** Re-runs the enter animation whenever `pageKey` changes. */
+/**
+ * Re-runs the enter animation whenever `pageKey` changes.
+ *
+ * GSAP drives it (مع باقي حركة السستم)، والكلاس `anim-page` سايب مكانه كشبكة أمان:
+ * لو الجافاسكربت اتأخر أو وقع، الصفحة بتظهر بالـ CSS بدل ما تفضل مخفية.
+ */
 export function PageTransition({ pageKey, children, className = '' }: { pageKey: string; children: ReactNode; className?: string }) {
+  const ref = usePageEnter(pageKey);
   return (
-    <div key={pageKey} className={`anim-page ${className}`}>
+    <div key={pageKey} ref={ref} className={`anim-page ${className}`}>
       {children}
     </div>
   );

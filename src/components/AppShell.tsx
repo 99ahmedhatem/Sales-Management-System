@@ -10,6 +10,7 @@ import { useRealtimeRefresh } from "../hooks/useRealtimeRefresh"
 
 import { LanguageSwitch, useI18n } from "../i18n/I18nProvider"
 import { PageTransition } from "./shared/motion"
+import { useSmoothScroll } from "../lib/motion"
 import { Toaster } from "./shared/toast"
 import { onNavigate } from "../lib/navigation"
 import { PermissionKey, usePermissions } from "../hooks/usePermissions"
@@ -497,6 +498,9 @@ interface Props {
 export default function AppShell({ role, userId, onLogout, children }: Props) {
   const { t, lang } = useI18n()
 
+  // سكرول ناعم للصفحة كلها — بيتقفل لوحده على الموبايل ومع prefers-reduced-motion
+  useSmoothScroll()
+
   const roleNav =
     role === "admin"
       ? adminNav
@@ -655,7 +659,7 @@ export default function AppShell({ role, userId, onLogout, children }: Props) {
         </div> */}
 
         {/* Nav */}
-        <nav className="flex-1 min-h-0 overflow-y-auto p-3 space-y-0.5">
+        <nav data-lenis-prevent className="flex-1 min-h-0 overflow-y-auto p-3 space-y-0.5">
           {nav.map((item) => (
             <button
               key={item.key}
@@ -775,7 +779,7 @@ export default function AppShell({ role, userId, onLogout, children }: Props) {
                         </span>
                       )}
                     </div>
-                    <div className="max-h-72 overflow-y-auto">
+                    <div data-lenis-prevent className="max-h-72 overflow-y-auto">
                       {notifError && (
                         <div className="px-4 py-3 text-xs text-[#ff8888] break-words">
                           {notifError}

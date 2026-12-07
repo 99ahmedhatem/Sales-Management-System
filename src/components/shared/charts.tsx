@@ -15,7 +15,7 @@ export const compact = (n: number) =>
 
 export function Panel({ title, hint, right, children }: { title: string; hint?: string; right?: ReactNode; children: ReactNode }) {
   return (
-    <section className="bg-[#161616] border border-[#262626] rounded-lg p-4 min-w-0">
+    <section data-reveal className="bg-[#161616] border border-[#262626] rounded-lg p-4 min-w-0">
       <div className="flex items-start justify-between gap-3 mb-3">
         <div>
           <h3 className="text-sm font-semibold text-[#e5e5e5]">{title}</h3>

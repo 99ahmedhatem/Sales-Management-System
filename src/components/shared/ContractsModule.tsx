@@ -18,6 +18,7 @@ import { useScopeFilter } from "./ScopeFilter"
 import { useI18n } from "../../i18n/I18nProvider"
 import { ClientLink } from "./AppOverlays"
 import { DealInstallments } from "./Installments"
+import DealPayments from "./DealPayments"
 import { DealCommissions } from "./DealCommissions"
 import { onOpenDeal, takePendingDealId } from "../../lib/navigation"
 import { usePermissions } from "../../hooks/usePermissions"
@@ -415,6 +416,12 @@ export default function ContractsModule({ userId, role }: Props) {
               priceSar={selectedDeal.priceSar}
               dealStatus={selectedDeal.status}
               canManage={role === "admin" || role === "manager"}
+            />
+            <DealPayments
+              dealId={selectedDeal.id}
+              priceSar={selectedDeal.priceSar}
+              dealStatus={selectedDeal.status}
+              isAdmin={role === "admin"}
             />
             {role === "admin" && <DealCommissions dealId={selectedDeal.id} dealStatus={selectedDeal.status} />}
             <div className="space-y-2 rounded bg-[#1a1a1a] p-3">

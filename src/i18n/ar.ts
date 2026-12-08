@@ -1505,4 +1505,19 @@ export const ar: Record<string, string> = {
   "SEO analysis": "تحليل السيو",
   "The whole site and its problems": "الموقع ككل والمشاكل اللي فيه",
   "Site speed": "سرعة الموقع",
+
+  // شاشة المنافسين المشيلين (089)
+  "Removed competitors": "المنافسين المشيلين",
+  "Agencies that sell the same services we do. Each row shows the evidence read from the site itself.":
+    "وكالات بتبيع نفس خدماتنا. كل سطر جنبه الدليل اللي اتقرا من الموقع نفسه.",
+  "Signals": "العلامات",
+  "Evidence": "الدليل",
+  "Removed on": "اتشال في",
+  "Nothing removed yet": "مفيش حد اتشال لحد دلوقتي",
+  "Return": "رجّعه",
+  // "Returning…" موجودة فوق بالفعل — مش بنكررها
+  "Return this client to the list?": "ترجّع العميل ده للقايمة؟",
+  "{name} will go back to the clients list, and the system will not screen it again.":
+    "{name} هيرجع لقايمة العملاء، والسستم مش هيفرزه تاني.",
+  "Client returned to the list": "العميل رجع للقايمة",
 };

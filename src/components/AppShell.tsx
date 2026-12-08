@@ -475,6 +475,16 @@ const discoveryNavItem: NavItem = {
   ),
 }
 
+const competitorsNavItem: NavItem = {
+  key: "competitors",
+  label: "Removed competitors",
+  icon: (
+    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636" />
+    </svg>
+  ),
+}
+
 /** Pages that need a permission (037). "My earnings" and My profile show the user's own data, so they stay. */
 const PAGE_PERMISSIONS: Record<string, PermissionKey> = {
   users: "users.manage",
@@ -516,7 +526,7 @@ export default function AppShell({ role, userId, onLogout, children }: Props) {
     role === "manager"
       ? [...roleNav, myQueueNavItem, myMeetingsNavItem, followUpsNavItem, clientReportsNavItem, teamNavItem, attendanceNavItem, packagesNavItem, profileNavItem]
       : role === "admin"
-        ? [...roleNav, myQueueNavItem, myMeetingsNavItem, followUpsNavItem, clientReportsNavItem, teamNavItem, attendanceNavItem, packagesNavItem, whatsappNavItem, discoveryNavItem, permissionsNavItem, profileNavItem]
+        ? [...roleNav, myQueueNavItem, myMeetingsNavItem, followUpsNavItem, clientReportsNavItem, teamNavItem, attendanceNavItem, packagesNavItem, whatsappNavItem, discoveryNavItem, competitorsNavItem, permissionsNavItem, profileNavItem]
         : role === "telesales"
           ? [...roleNav, myMeetingsNavItem, followUpsNavItem, clientReportsNavItem, earningsNavItem, packagesNavItem, profileNavItem]
           : role === "sales_telesales"

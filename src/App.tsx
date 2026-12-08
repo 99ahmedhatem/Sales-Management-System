@@ -69,6 +69,8 @@ const AdminPermissions = lazy(() => import("./components/admin/AdminPermissions"
 
 const AdminDiscovery = lazy(() => import("./components/admin/AdminDiscovery"))
 
+const AdminCompetitors = lazy(() => import("./components/admin/AdminCompetitors"))
+
 const MeetingRequestsManagement = lazy(
   () => import("./components/shared/MeetingRequestsManagement"),
 )
@@ -338,6 +340,7 @@ export default function App() {
           {session.role === "admin" && page === "whatsapp" && <WhatsAppTemplates />}
           {session.role === "admin" && page === "permissions" && <AdminPermissions />}
           {session.role === "admin" && page === "discovery" && <AdminDiscovery />}
+          {session.role === "admin" && page === "competitors" && <AdminCompetitors />}
         </Suspense>
         </ErrorBoundary>
       )}

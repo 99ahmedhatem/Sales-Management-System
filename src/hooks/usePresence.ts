@@ -41,7 +41,13 @@ export function useHeartbeat(enabled: boolean) {
 
     const beat = () => {
       if (stopped || document.visibilityState === 'hidden') return;
-      void supabase.rpc('heartbeat');
+      // ⚠ `supabase.rpc(...)` بيرجّع باني كسول: الطلب مابيتبعتش غير جوه `then`.
+      // `void supabase.rpc('heartbeat')` كان **مابيبعتش حاجة خالص** — ولا طلب واحد
+      // وصل السيرفر من يوم ما النبضة اتكتبت، فالنقطة الخضرا مكانتش بتشتغل وجدول
+      // الحضور فضل فاضي والناس شغالة. الغلطة صامتة تمامًا: مفيش إيرور ولا تحذير،
+      // الكود شكله سليم وهو مش بيعمل حاجة. أي نداء Supabase لازم يتعمله await أو
+      // يتربط بـ then — مفيش حاجة اسمها «ابعت وانسى» هنا.
+      supabase.rpc('heartbeat').then(undefined, () => { /* نبضة ضايعة مش مشكلة */ });
     };
 
     beat();

@@ -54,6 +54,7 @@ import { useContactSummary } from "../../hooks/useContactSummary"
 import { Role } from "../../data/crmTypes"
 
 import { dateLocale } from "../../i18n/locale"
+import DailyActivity from "../shared/DailyActivity"
 
 const PAGE_SIZE = 20
 
@@ -581,6 +582,8 @@ export default function SalesDashboard({ userId, role = "sales" }: Props) {
           {t("Welcome back, {name}", { name: myName || t("Sales") })}
         </p>
       </div>
+
+      <DailyActivity />
 
       <ContactStats mode="mine" userId={userId} refreshKey={contactStatsKey} />
 

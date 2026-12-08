@@ -13,6 +13,8 @@ import { useI18n } from "../../i18n/I18nProvider"
 
 import { dateLocale } from "../../i18n/locale"
 
+import DailyActivity from "../shared/DailyActivity"
+
 interface DashboardCounts {
   totalLeads: number
 
@@ -268,6 +270,8 @@ export default function AdminDashboard() {
           {t(error)}
         </div>
       )}
+
+      <DailyActivity />
 
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-3 anim-stagger">
         <KpiCard

@@ -153,6 +153,33 @@ in `competitor_queue` unread and nobody noticed. The cron now calls
 rows are scored into state `review` and are never auto-archived. A single job serving two
 purposes is the trap here: turning off one turns off the other in silence.
 
+### ⚠ "Not screened" must never be recorded as "clean" (migration 095)
+
+A competitor (`cliks.com.sa`, a Riyadh digital-marketing agency) reached a WhatsApp batch that
+was ready to send. It had not slipped past the filter — the filter had never read it. Three
+separate paths all ended in `state = 'clear'`:
+
+1. **Fetch timed out** (site did not answer in 3 minutes) → the old code wrote
+   `state='clear', hit_count=-1`. 2,043 leads were marked clean without ever being read.
+2. **HTTP 200 with an empty body.** `cliks.com.sa` returns 619 bytes; the page is built by
+   JavaScript. Zero signals matched because there was no text, not because the site was clean.
+3. **Scored while the bar was temporarily 5.** 45 rows screened in a 16-minute window on
+   2026-12-08 kept the verdict after the bar went back to 3, and were never re-scored.
+   Among them `curioo.om`, `visiontechnology.om`, `hullaa.om` — all clear agencies.
+
+095 fixes all three: a `competitor_queue.attempts` column with 3 retries before giving up,
+`clen < 2000 and hit_count = 0` → `review`, timeout → `review` (never `clear`).
+
+**The general rule: a state that no screen displays is a silent dropbox, not a state.**
+`review` existed since 093 and nothing in the UI listed it, so routing rows there would have
+repeated the same failure one level down. 095 therefore also adds `competitor_review_list()`,
+`competitor_review_resolve(lead, is_competitor)` and the "محتاج مراجعة" tab in
+`AdminCompetitors.tsx`. Before adding any new queue state, add the screen that shows it.
+
+**Before any outbound batch, re-read the screen's own coverage**, not just its verdicts:
+`select state, count(*) from competitor_queue group by 1`. At the time of the incident only
+18% of the base had been screened at all, which no per-lead check would have revealed.
+
 ## Management & monitoring tools (migration 009)
 
 Use these exact names (read `supabase/migrations/009_management_tools.sql` for details). Never invent columns.

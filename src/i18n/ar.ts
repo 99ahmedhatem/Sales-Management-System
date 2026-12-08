@@ -1525,4 +1525,30 @@ export const ar: Record<string, string> = {
   "{name} will go back to the clients list, and the system will not screen it again.":
     "{name} هيرجع لقايمة العملاء، والسستم مش هيفرزه تاني.",
   "Client returned to the list": "العميل رجع للقايمة",
+
+  // نشاط النهاردة
+  "Activity today": "نشاط النهاردة",
+  "Your activity today": "نشاطك النهاردة",
+  "{n} attempts": "{n} محاولة",
+  "{n} did nothing": "{n} معملوش حاجة",
+  "{calls} calls · {wa} WhatsApp · {n} clients · {r} replies":
+    "{calls} مكالمة · {wa} واتس · {n} عميل · {r} رد",
+  // تبويب مراجعة المنافسين
+  Removed: "اتشالوا",
+  "Needs review": "محتاج مراجعة",
+  "The filter could not judge these sites — the page was empty or did not open. It did not clear them, and it did not remove them.":
+    "المواقع دي الفلتر معرفش يحكم عليها — الصفحة كانت فاضية أو ما فتحتش. فمحكمش إنها نضيفة، ومشالهاش.",
+  Why: "السبب",
+  Competitor: "منافس",
+  "Not a competitor": "مش منافس",
+  "Nothing waiting for review": "مفيش حاجة مستنية مراجعة",
+  "Remove this client as a competitor?": "تشيل العميل ده كمنافس؟",
+  "{name} will move to the removed list. You can bring it back from there.":
+    "{name} هيروح لقايمة اللي اتشالوا، وتقدر ترجّعه من هناك.",
+  "Moved to removed competitors": "اتنقل لقايمة المنافسين",
+  "Kept in the clients list": "فضل في قايمة العملاء",
+
+  // Calls / Clients / Assigned مترجمين فوق خلاص — مش بيتكرروا هنا
+  Attempts: "محاولات",
+  Replies: "ردود",
 };

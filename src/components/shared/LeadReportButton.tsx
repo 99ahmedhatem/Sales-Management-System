@@ -116,9 +116,12 @@ export function LeadReportBody({ lead }: { lead: ReportLead }) {
     startPolling();
   };
 
-  const savePdf = () => {
+  // ⚠ زرارين مش زرار: نسخة العميل من غير أسئلة المكالمة، ونسخة الفريق بيها.
+  // خيار واحد بـ checkbox كان هيخلّي التسريب غلطة ضغطة، والورقة دي بتروح للعميل.
+  const savePdf = (audience: 'client' | 'team') => {
     if (!report) return;
     const ok = printReportPdf({
+      audience,
       clientName: lead.name ?? '—',
       clientCode: lead.clientCode,
       phone: lead.phone,
@@ -147,7 +150,14 @@ export function LeadReportBody({ lead }: { lead: ReportLead }) {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {report?.status === 'done' && (
-            <Button size="sm" variant="secondary" onClick={savePdf}>{t('Save as PDF')}</Button>
+            <>
+              <Button size="sm" variant="secondary" onClick={() => savePdf('client')}>
+                {t('PDF for the client')}
+              </Button>
+              <Button size="sm" variant="secondary" onClick={() => savePdf('team')}>
+                {t('PDF for the team')}
+              </Button>
+            </>
           )}
           <Button size="sm" disabled={running} onClick={() => void generate()}>
             {running ? t('Working…') : report ? t('New report') : t('Make a report')}
@@ -261,8 +271,13 @@ function ReportView({ r }: { r: ReportSections }) {
         </>
       ) : null}
 
+      {/* الأسئلة دي شغل داخلي — بتفضل على الشاشة للسيلز، وبتطلع في نسخة الفريق بس */}
       {r.questions?.length ? (
-        <><Head>{t('Questions for the call')}</Head><List items={r.questions} /></>
+        <>
+          <Head>{t('Questions for the call')}</Head>
+          <p className="text-[11px] text-[#c0392b] -mt-1 mb-1">{t('Internal — not in the client PDF')}</p>
+          <List items={r.questions} />
+        </>
       ) : null}
     </div>
   );

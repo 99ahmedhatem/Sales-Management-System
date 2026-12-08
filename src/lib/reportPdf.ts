@@ -44,6 +44,15 @@ export interface ReportPdfInput {
   facts: Record<string, unknown> | null;
   generatedAt?: string | null;
   preparedBy?: string | null;
+  /**
+   * مين اللي هيقرا الورقة دي.
+   *
+   * ⚠ 'client' هو الافتراضي عن قصد. قسم «أسئلة يسألها السيلز في المكالمة» شغل
+   * داخلي — أسئلة بنكتشف بيها احتياج العميل قبل ما نكلمه. لو الورقة اتبعتت
+   * للعميل وهي فيها الأسئلة دي، بيقرا خطة المكالمة اللي هتتعمل معاه. فالخطأ
+   * المكلف هنا هو التسريب مش النقص، والافتراضي لازم يكون الآمن.
+   */
+  audience?: 'client' | 'team';
 }
 
 const BRAND = INTILLAQ_BRAND;
@@ -556,10 +565,13 @@ function documentHtml(input: ReportPdfInput): string {
       ${section('التوصيات — بالأولوية', recommendationsHtml(r?.recommendations ?? []))}
 
       <div class="tail">
-        ${section('أسئلة يسألها السيلز في المكالمة',
-          (r?.questions ?? []).length
-            ? `<ul class="qs">${(r?.questions ?? []).map(q => `<li>${inline(q)}</li>`).join('')}</ul>`
-            : '')}
+        ${input.audience === 'team'
+          ? section('أسئلة يسألها السيلز في المكالمة',
+              (r?.questions ?? []).length
+                ? `<div class="internal">للاستخدام الداخلي — مش للإرسال للعميل</div>
+                   <ul class="qs">${(r?.questions ?? []).map(q => `<li>${inline(q)}</li>`).join('')}</ul>`
+                : '')
+          : ''}
         ${provenance}
       </div>
     `
@@ -708,6 +720,14 @@ function documentHtml(input: ReportPdfInput): string {
     padding-inline-start: calc(36% + 10px); padding-inline-end: calc(29% + 10px);
   }
   .sb-scale-mid { color: #666; }
+
+  /* شريط بيفرّق النسخة الداخلية عن نسخة العميل — عشان اللي ماسك الورقة مطبوعة
+     يعرف من نظرة إنها مش للإرسال، من غير ما يقرا المحتوى. */
+  .internal {
+    display: inline-block; margin-bottom: 6px; padding: 2px 8px;
+    border: 1px solid ${BAD}; border-radius: 4px;
+    color: ${BAD}; font-size: 8.5pt; font-weight: 700;
+  }
 
   .warn {
     background: #fdf6ec; border: 1px solid #f0dfc0; border-inline-start: 4px solid #d08700;

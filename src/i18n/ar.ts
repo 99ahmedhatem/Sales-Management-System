@@ -1506,6 +1506,11 @@ export const ar: Record<string, string> = {
   "The whole site and its problems": "الموقع ككل والمشاكل اللي فيه",
   "Site speed": "سرعة الموقع",
 
+  // نسختين من تقرير العميل: واحدة تتبعت وواحدة لأ
+  "PDF for the client": "PDF للعميل",
+  "PDF for the team": "PDF للفريق",
+  "Internal — not in the client PDF": "داخلي — مش بيطلع في نسخة العميل",
+
   // شاشة المنافسين المشيلين (089)
   "Removed competitors": "المنافسين المشيلين",
   "Agencies that sell the same services we do. Each row shows the evidence read from the site itself.":

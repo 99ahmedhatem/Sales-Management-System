@@ -12,7 +12,12 @@ const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
 // مزوّدين: Gemini (عنده free tier) أو Claude. اللي مفتاحه موجود هو اللي بيشتغل،
 // و Gemini الأول عشان هو المجاني. من غير أي مفتاح، التقرير بيطلع بالحقائق بس.
 const GEMINI_KEY = Deno.env.get('GEMINI_API_KEY') ?? ''
-const GEMINI_MODEL = Deno.env.get('GEMINI_MODEL') ?? 'gemini-3.8-flash'
+// ⚠ الافتراضي بقى lite عن قصد. القياس من تقارير حقيقية: gemini-3.8-flash رد 503 مرة
+// وعلّق ٣٢ ثانية مرة، وفي الحالتين التقرير راح لـ gemini-flash-lite-latest اللي خلّص في
+// ٥ ثواني. يعني الموديل «الأكبر» كان بياكل ١٩–٣٢ ثانية من مهلة الفنكشن قبل ما يبدأ،
+// والنتيجة في الآخر كانت بتتكتب بالـ lite بردو. الباقة المجانية مزنوقة على الموديل
+// الأحدث، فالأقدم/الأصغر أسرع وأثبت هنا.
+const GEMINI_MODEL = Deno.env.get('GEMINI_MODEL') ?? 'gemini-flash-lite-latest'
 const ANTHROPIC_KEY = Deno.env.get('ANTHROPIC_API_KEY') ?? ''
 const MODEL = Deno.env.get('CLAUDE_MODEL') ?? 'claude-sonnet-4-5'
 
@@ -91,7 +96,9 @@ async function writeWithGemini(prompt: string, signal?: AbortSignal): Promise<st
   modelTrace.prompt_chars = prompt.length
 
   let candidates = [GEMINI_MODEL]
-  let thinking = false          // التفكير مقفول: الحقائق جاهزة والمطلوب صياغة
+  // التفكير مقفول: الحقائق جاهزة والمطلوب صياغة. بس موديلات lite مابتعرفش الحقل ده
+  // أصلاً وبترد 400، فبندفع دورة ضايعة كل مرة — فبنبدأ بيها مفتوحة عليهم من الأول.
+  let thinking = /lite/i.test(GEMINI_MODEL)
   let lastNote = 'مافيش محاولة خلصت'
   let attempt = 0
 

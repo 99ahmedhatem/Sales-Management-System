@@ -146,6 +146,13 @@ are not discriminating for that population, not that the count was too low.
 So: the trigger-driven screen on **newly imported** leads stays on and is trusted. A sweep
 across the existing base must surface candidates for human review rather than archive them.
 
+Migration 093 split the two, after stopping one silently stopped the other: both ran on the
+same cron job, so disabling the sweep also disabled screening of new imports — new leads sat
+in `competitor_queue` unread and nobody noticed. The cron now calls
+`competitor_screen_tick(60, false)`, which touches only `strict = false` rows; the sweep's
+rows are scored into state `review` and are never auto-archived. A single job serving two
+purposes is the trap here: turning off one turns off the other in silence.
+
 ## Management & monitoring tools (migration 009)
 
 Use these exact names (read `supabase/migrations/009_management_tools.sql` for details). Never invent columns.

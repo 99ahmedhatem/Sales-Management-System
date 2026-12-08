@@ -129,6 +129,23 @@ Removal means **archive, never delete**: copy the whole row into `leads_archive_
 pattern as `leads_archive_unreachable` / `leads_archive_no_phone`) with `evidence` and `evidence_hits`,
 then delete from `leads`. Check `meetings` / `contracts` / `lead_reports` first and say so if any exist.
 
+### ⚠ The `competitor-screen` cron is OFF on purpose — do not re-enable it as-is
+
+It is stopped with ~22,900 leads left in `competitor_queue` as `queued, strict = true`.
+That is a deliberate halt, not a bug: screening the *whole* base auto-archived real
+prospects. Of a verified sample of five, `pajill.com` was an events-and-exhibitions
+company and `fatemahbusines.com` an online store — both legitimate leads.
+
+The ten signals cannot tell a company that **sells** marketing from one that **markets
+itself**. An events organiser writes about هوية بصرية and حملات إعلانية because it runs
+them for its own events. Among keyword-shortlisted leads the name or domain corroborated,
+so precision was ~96% (256 of 260). Across the whole base there is no such corroboration,
+and raising the bar from 3 signals to 5 did not fix it — the problem is that the signals
+are not discriminating for that population, not that the count was too low.
+
+So: the trigger-driven screen on **newly imported** leads stays on and is trusted. A sweep
+across the existing base must surface candidates for human review rather than archive them.
+
 ## Management & monitoring tools (migration 009)
 
 Use these exact names (read `supabase/migrations/009_management_tools.sql` for details). Never invent columns.

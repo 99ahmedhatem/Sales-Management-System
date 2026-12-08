@@ -19,7 +19,11 @@ const GEMINI_KEY = Deno.env.get('GEMINI_API_KEY') ?? ''
 // الأحدث، فالأقدم/الأصغر أسرع وأثبت هنا.
 const GEMINI_MODEL = Deno.env.get('GEMINI_MODEL') ?? 'gemini-flash-lite-latest'
 const ANTHROPIC_KEY = Deno.env.get('ANTHROPIC_API_KEY') ?? ''
-const MODEL = Deno.env.get('CLAUDE_MODEL') ?? 'claude-sonnet-4-5'
+// ⚠ claude-sonnet-4-5 كان متقاعد (retired) على الـ API المباشر، يعني البديل كان مكسور
+// من ناحيتين مش واحدة: مفتاح غلط **واسم موديل مش موجود**. والفخ إن إضافة السر بتشتغل
+// فورًا من غير نشر، فلو الاسم فضل غلط هنا، أول ما حد يحط مفتاح سليم البديل يفضل واقع
+// برسالة تانية. haiku أرخص موديل وكفاية جدًا للمهمة: خد حقائق مجموعة واكتبها عربي مرتّب.
+const MODEL = Deno.env.get('CLAUDE_MODEL') ?? 'claude-haiku-5-5'
 
 /**
  * نداء واحد لموديل Gemini معيّن.
@@ -82,6 +86,9 @@ async function fallbackModels(exclude: string): Promise<string[]> {
 /** أقصى وقت لمحاولة واحدة. المهلة الكلية لوحدها ماكانتش بتكفي: نداء واحد معلّق كان بياكلها. */
 const ATTEMPT_MS = 32_000
 
+/** مهلة المحاولة الأولى — أقصر، عشان موديل مزنوق مايكلش المهلة كلها قبل ما نجرّب غيره. */
+const FIRST_ATTEMPT_MS = 14_000
+
 /**
  * يكتب التقرير بـ Gemini.
  *
@@ -97,20 +104,31 @@ async function writeWithGemini(prompt: string, signal?: AbortSignal): Promise<st
 
   let candidates = [GEMINI_MODEL]
   // التفكير مقفول: الحقائق جاهزة والمطلوب صياغة. بس موديلات lite مابتعرفش الحقل ده
-  // أصلاً وبترد 400، فبندفع دورة ضايعة كل مرة — فبنبدأ بيها مفتوحة عليهم من الأول.
-  let thinking = /lite/i.test(GEMINI_MODEL)
+  // أصلاً وبترد 400.
+  //
+  // ⚠ القرار ده **لكل موديل على حدة**، مش مرة واحدة من GEMINI_MODEL. كان متحسب من
+  // الموديل المضبوط في السر بس، فلما المحاولة الأولى بتفشل وبننتقل لـ lite بنروح
+  // عليه بالحقل اللي مابيعرفوش وبناخد 400 — دورة ضايعة مسجّلة في كل تقرير فشل
+  // (try_2 نتيجتها 400 دايمًا). واللي اتعلّم من موديل اتكسر بيفضل شغال على اللي بعده.
+  let forceThinking = false
   let lastNote = 'مافيش محاولة خلصت'
   let attempt = 0
 
   for (let i = 0; i < candidates.length && attempt < 3; i++) {
     const model = candidates[i]
+    const thinking = forceThinking || /lite/i.test(model)
     attempt++
 
     // مهلة المحاولة دي لوحدها، جوه المهلة الكلية
     const attemptCtl = new AbortController()
     const onAbort = () => attemptCtl.abort()
     signal?.addEventListener('abort', onAbort, { once: true })
-    const timer = setTimeout(() => attemptCtl.abort(), ATTEMPT_MS)
+    // ⚠ المحاولة الأولى مهلتها أقصر. القياس من تقارير حقيقية: الموديل الكبير أكل
+    // ١٩ و٣٢ ثانية قبل ما يرد 503 أو يعلّق، وفي الحالتين التقرير اتكتب في الآخر بالـ
+    // lite في ٥ ثواني. يعني مفيش فايدة من الاستنى الطويل على أول موديل — لو ماردش
+    // في ١٤ ثانية هو مزنوق، والانتقال أسرع من الصبر.
+    const budget = attempt === 1 ? FIRST_ATTEMPT_MS : ATTEMPT_MS
+    const timer = setTimeout(() => attemptCtl.abort(), budget)
     const callBegan = Date.now()
 
     let r: Response | null = null
@@ -119,7 +137,7 @@ async function writeWithGemini(prompt: string, signal?: AbortSignal): Promise<st
     } catch {
       // علّق أو اتقطع: مش غلط من الموديل، بس مش هنستناه
       modelTrace[`try_${attempt}`] = { model, ms: Date.now() - callBegan, result: signal?.aborted ? 'budget' : 'timeout' }
-      lastNote = `${model}: معلّق أكتر من ${ATTEMPT_MS / 1000} ثانية`
+      lastNote = `${model}: معلّق أكتر من ${budget / 1000} ثانية`
       if (signal?.aborted) break
       if (candidates.length === 1) candidates = [...candidates, ...(await fallbackModels(model))]
       continue
@@ -150,7 +168,7 @@ async function writeWithGemini(prompt: string, signal?: AbortSignal): Promise<st
     // من غير ما يسمّي الحقل، فالتقرير فشل. أي 400 هنا = جرّب من غيره مرة واحدة.
     if (r.status === 400 && !thinking) {
       modelTrace.thinking_unsupported = true
-      thinking = true
+      forceThinking = true
       i--
       continue
     }

@@ -197,43 +197,128 @@ function speedTable(facts: Record<string, unknown> | null): string {
 
   /** حكم بسيط على الرقم عشان الصفحة تتقرا من نظرة، مش مجرد أرقام. */
   const judge = (ok: boolean, text: string) => `<span class="${ok ? 'ok' : 'bad'}">${text}</span>`;
-  const ttfb = sp.ttfb_ms as number | undefined;
-  const kb = sp.page_kb as number | undefined;
-  const blocking = (sp.scripts_blocking_render as number ?? 0) + (sp.stylesheets_blocking_render as number ?? 0);
-  const imgs = sp.images_total as number ?? 0;
 
+  // ⚠ الأرقام الأربعة الكبيرة (أول بايت، التحميل، الحجم، اللي بيوقف الرسم) ونسب الصور
+  // بقت في الرسم البياني فوق. تكرارها هنا مرة تانية بيطوّل التقرير من غير ما يضيف
+  // معلومة، والورقة اللي كلها جدول مكرر بتخلّي العميل يقلب من غير ما يقرا.
+  // الجدول ده بقى للتفاصيل اللي مش في الرسم بس.
   const rows: [string, string][] = [
-    [
-      'زمن أول بايت (سرعة السيرفر)',
-      ttfb != null ? judge(ttfb < 800, `${num(ttfb)} مللي ثانية`) : '—',
-    ],
-    ['زمن تحميل الصفحة كاملة', sp.total_ms != null ? `${num(sp.total_ms)} مللي ثانية` : '—'],
-    ['حجم صفحة HTML', kb != null ? judge(kb < 150, `${num(kb)} كيلوبايت`) : '—'],
     ['الضغط (gzip/brotli)', judge(Boolean(sp.compressed), sp.compressed ? String(sp.compression) : 'مش مفعّل')],
-    ['سكربتات وستايلات بتوقف رسم الصفحة', judge(blocking <= 3, num(blocking))],
     ['إجمالي السكربتات', num(sp.scripts_total)],
-    [
-      'صور بتحميل مؤجل (lazy)',
-      imgs ? judge((sp.images_lazy as number ?? 0) > imgs / 2, `${num(sp.images_lazy)} من ${num(imgs)}`) : '—',
-    ],
-    [
-      'صور بأبعاد محدّدة (ضد اهتزاز الصفحة)',
-      imgs ? judge((sp.images_with_dimensions as number ?? 0) > imgs / 2, `${num(sp.images_with_dimensions)} من ${num(imgs)}`) : '—',
-    ],
-    [
-      'صور بصيغة حديثة (WebP/AVIF)',
-      imgs ? judge((sp.images_modern_format as number ?? 0) > 0, `${num(sp.images_modern_format)} من ${num(imgs)}`) : '—',
-    ],
     [
       'نطاقات خارجية بتتحمّل مع الصفحة',
       judge((sp.third_party_hosts as number ?? 0) <= 8, num(sp.third_party_hosts)),
     ],
     ['ملفات خطوط', num(sp.font_files)],
   ];
+  // سطر «—» مش معلومة، فالسيرفر بيتكتب بس لما يكون معروف فعلاً
+  if (sp.server) rows.push(['السيرفر', esc(sp.server)]);
 
   return `<table class="grid two">
     <tbody>${rows.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${v}</td></tr>`).join('')}</tbody>
   </table>`;
+}
+
+/**
+ * رسم بياني لسرعة الموقع — بار أفقي لكل قياس.
+ *
+ * ⚠ القياسات بوحدات مختلفة (مللي ثانية، كيلوبايت، عدد)، ومحور واحد لأرقام
+ * بوحدات مختلفة رسم كداب. فالمحور هنا حاجة واحدة بس: **نسبة الرقم من الحد
+ * الموصى به**. الحد بيقع في نص المسار بالظبط (50%)، فالعين بتقرا «تحت الخط
+ * ولا فوقه» من نظرة، والرقم الحقيقي بوحدته مكتوب جنب البار — فمفيش معلومة ضايعة.
+ *
+ * واللون مش لوحده بيحمل المعنى: كل بار مكتوب جنبه «ممتاز / فوق الحد»، عشان
+ * التقرير يتطبع أبيض وأسود أو يتقرا بعمى ألوان وبرضه يفهم.
+ *
+ * الحدود مش مزاج: 800ms أول بايت هو حد جوجل لـ TTFB «محتاج تحسين»، و2.5s
+ * تحميل هو حد LCP الجيد، و150KB لـ HTML لوحده رقم محترم، و3 موارد بتوقف الرسم
+ * هو السقف اللي بعديه الصفحة بتبان فاضية للزائر لحظات محسوسة.
+ */
+function speedChart(facts: Record<string, unknown> | null): string {
+  if (facts?.site_reachable === false || facts?.page_unreadable === true) return '';
+  const sp = (facts?.speed ?? null) as Record<string, unknown> | null;
+  if (!sp) return '';
+
+  const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  const fmt = (v: number) => v.toLocaleString(LATIN_DIGITS);
+
+  const bars: { label: string; value: number | null; limit: number; unit: string }[] = [
+    { label: 'زمن أول بايت (سرعة السيرفر)', value: n(sp.ttfb_ms), limit: 800, unit: 'مللي ثانية' },
+    { label: 'زمن تحميل الصفحة كاملة', value: n(sp.total_ms), limit: 2500, unit: 'مللي ثانية' },
+    { label: 'حجم صفحة HTML', value: n(sp.page_kb), limit: 150, unit: 'كيلوبايت' },
+    {
+      label: 'موارد بتوقف رسم الصفحة',
+      value: n((n(sp.scripts_blocking_render) ?? 0) + (n(sp.stylesheets_blocking_render) ?? 0)),
+      limit: 3,
+      unit: 'ملف',
+    },
+  ].filter(b => b.value != null);
+
+  if (!bars.length) return '';
+
+  const rows = bars.map(b => {
+    const value = b.value as number;
+    const ratio = value / b.limit;
+    // الحد في نص المسار، والبار بيتقص عند الضعف — بار بيخرج بره الورقة مابيقولش حاجة زيادة
+    const width = Math.max(1.5, Math.min(ratio * 50, 100));
+    const over = ratio > 1;
+    const verdict = ratio <= 0.6 ? 'ممتاز' : over ? 'فوق الحد' : 'مقبول';
+    return `<div class="sb-row">
+      <div class="sb-label">${esc(b.label)}</div>
+      <div class="sb-track">
+        <div class="sb-fill ${over ? 'sb-over' : ''}" style="width:${width.toFixed(1)}%"></div>
+        <div class="sb-limit"></div>
+      </div>
+      <div class="sb-value">
+        <b>${fmt(value)}</b> ${esc(b.unit)}
+        <span class="${over ? 'bad' : 'ok'}">· ${verdict}</span>
+      </div>
+    </div>`;
+  }).join('');
+
+  return `<div class="speedchart">
+    <div class="sb-head">كل بار بيتقاس بالنسبة للحد الموصى به — الخط المتقطّع في النص هو الحد</div>
+    ${rows}
+    <div class="sb-scale"><span>0</span><span class="sb-scale-mid">الحد الموصى به</span><span>ضعف الحد</span></div>
+  </div>`;
+}
+
+/**
+ * الصور: نسبة الصور المظبوطة من إجمالي الصور. تلات أشرطة بنفس المحور (0–100%)،
+ * فالمقارنة بينهم صحيحة. ده أهم جزء عملي في السرعة عند أغلب العملاء — الصور
+ * عادةً هي تقل الصفحة كلها.
+ */
+function imagesChart(facts: Record<string, unknown> | null): string {
+  if (facts?.site_reachable === false || facts?.page_unreadable === true) return '';
+  const sp = (facts?.speed ?? null) as Record<string, unknown> | null;
+  const total = typeof sp?.images_total === 'number' ? sp.images_total : 0;
+  if (!total) return '';
+
+  const items: [string, number][] = [
+    ['تحميل مؤجل (lazy)', typeof sp?.images_lazy === 'number' ? sp.images_lazy : 0],
+    ['أبعاد محدّدة', typeof sp?.images_with_dimensions === 'number' ? sp.images_with_dimensions : 0],
+    ['صيغة حديثة (WebP/AVIF)', typeof sp?.images_modern_format === 'number' ? sp.images_modern_format : 0],
+  ];
+
+  const rows = items.map(([label, got]) => {
+    const pct = Math.round((got / total) * 100);
+    const weak = pct < 50;
+    return `<div class="sb-row">
+      <div class="sb-label">${esc(label)}</div>
+      <div class="sb-track">
+        <div class="sb-fill ${weak ? 'sb-over' : ''}" style="width:${Math.max(pct, 1.5)}%"></div>
+      </div>
+      <div class="sb-value">
+        <b>${pct.toLocaleString(LATIN_DIGITS)}%</b>
+        <span class="sb-sub">(${got.toLocaleString(LATIN_DIGITS)} من ${total.toLocaleString(LATIN_DIGITS)})</span>
+      </div>
+    </div>`;
+  }).join('');
+
+  return `<div class="speedchart">
+    <div class="sb-head">الصور في الصفحة: إجمالي <b>${total.toLocaleString(LATIN_DIGITS)}</b> صورة — والنسبة دي من إجماليهم</div>
+    ${rows}
+  </div>`;
 }
 
 /**
@@ -461,7 +546,8 @@ function documentHtml(input: ReportPdfInput): string {
       ${section('الموقع ككل والمشاكل اللي فيه',
         (r?.site ? `<p>${inline(r.site)}</p>` : '') + pagesTable(input.facts) + siteChecksTable(input.facts))}
 
-      ${section('سرعة الموقع', (r?.speed ? `<p>${inline(r.speed)}</p>` : '') + speedTable(input.facts))}
+      ${section('سرعة الموقع', (r?.speed ? `<p>${inline(r.speed)}</p>` : '')
+        + speedChart(input.facts) + imagesChart(input.facts) + speedTable(input.facts))}
 
       ${r?.verdict ? `<p class="verdict"><b>الخلاصة:</b> ${inline(r.verdict)}</p>` : ''}
 
@@ -482,7 +568,7 @@ function documentHtml(input: ReportPdfInput): string {
       ${section('الحضور على المنصات', platformsTable(input.facts))}
       ${section('قراءات تقنية من الصفحة الرئيسية', technicalTable(input.facts) + trustTable(input.facts))}
       ${section('الموقع ككل والمشاكل اللي فيه', pagesTable(input.facts) + siteChecksTable(input.facts))}
-      ${section('سرعة الموقع', speedTable(input.facts))}
+      ${section('سرعة الموقع', speedChart(input.facts) + imagesChart(input.facts) + speedTable(input.facts))}
       ${legacyMarkdown(input.reportMd || 'مفيش تحليل مكتوب في التقرير ده.')}
       ${provenance}
     `;
@@ -590,6 +676,38 @@ function documentHtml(input: ReportPdfInput): string {
     color: #000; font-weight: 700; font-size: 9.5pt; text-align: center; line-height: 21px;
   }
   .rec-body { flex: 1; }
+
+  /* رسم السرعة: بارات أفقية. كله divs مش SVG عن قصد — الطباعة بتتعامل مع
+     الـ divs أضمن، و print-color-adjust فوق بيخلّي الخلفيات تطبع فعلاً. */
+  .speedchart {
+    border: 1px solid #e6e6e6; border-radius: 12px; padding: 12px 14px 10px;
+    margin: 8px 0 10px; page-break-inside: avoid; break-inside: avoid;
+  }
+  .sb-head { font-size: 9pt; color: #666; margin-bottom: 10px; }
+  .sb-row { display: flex; align-items: center; gap: 10px; margin-bottom: 7px; }
+  .sb-label { flex: none; width: 36%; font-size: 9.5pt; color: #333; }
+  .sb-track {
+    position: relative; flex: 1; height: 13px;
+    background: #f1f1f1; border-radius: 4px; overflow: hidden;
+  }
+  .sb-fill { height: 100%; background: ${BRAND}; border-radius: 4px; }
+  .sb-over { background: ${BAD}; }
+  /* الحد الموصى به: خط رأسي في نص المسار بالظبط */
+  /* ⚠ الخط أبيض مش رمادي: لما البار بيعدّي الحد، الخط بيبقى فوق لون مليان —
+     ورمادي على أحمر مابيبانش، والحد هو أهم حاجة في الرسمة كلها. */
+  .sb-limit {
+    position: absolute; top: 0; bottom: 0; inset-inline-start: 50%;
+    width: 0; border-inline-start: 1.5px dashed #fff;
+  }
+  .sb-value { flex: none; width: 29%; font-size: 9pt; color: #444; }
+  .sb-value b { font-size: 10pt; }
+  .sb-sub { color: #888; }
+  .sb-scale {
+    display: flex; justify-content: space-between;
+    font-size: 8pt; color: #999; margin-top: 4px;
+    padding-inline-start: calc(36% + 10px); padding-inline-end: calc(29% + 10px);
+  }
+  .sb-scale-mid { color: #666; }
 
   .warn {
     background: #fdf6ec; border: 1px solid #f0dfc0; border-inline-start: 4px solid #d08700;

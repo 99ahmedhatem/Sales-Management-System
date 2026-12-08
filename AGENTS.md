@@ -100,6 +100,35 @@ Dark theme, accent `#dfff03`. Reuse `src/components/ui.tsx`. Page routing = `pag
 
 Reassign leads to sales · mark money received before `confirm_payment` · compute commissions in the client · skip or auto-pass the AI review · put files in public buckets.
 
+## Incoming lead data: screen out competitors before accepting it
+
+Any new batch of leads (Excel import, Google-Search scrape, a sheet Ahmed sends) gets screened for
+**marketing / advertising / web agencies** before it lands in `leads`. They sell what Intillaq sells,
+so a rep calling one is wasted time. Report the count and archive them; never leave them in the pile.
+
+⚠ **Do not judge by `leads.name`.** For Google-sourced rows that field is the *page title*, not the
+company. It is wrong in both directions: a jewellery shop came through as «متجر رفيف تسويق اونلاين»
+(a real prospect) and a bicycle shop sat on `rayatmarketing.com` (an agency). The domain is the stable
+identity; the page itself is the evidence.
+
+The screen that was validated on 24,944 leads (Dec 2026):
+
+1. Shortlist by keyword on name + domain — Arabic (تسويق، دعاية، وكالة، سيو، تصميم مواقع، سوشيال،
+   هوية بصرية) and English (seo, marketing, digital, agency, media, brand, creative, solutions).
+2. **Fetch every shortlisted homepage and read it.** `pg_net` is installed, so this runs from SQL with
+   nothing deployed: `net.http_get(url := 'https://'||host, timeout_milliseconds := 8000)`, wait ~45s,
+   then harvest `net._http_response` (its rows expire after hours — copy the bodies to a table at once).
+3. Count how many of these ten *service-offering* signals the page carries: تحسين محركات البحث · سيو ·
+   تسويق إلكتروني/رقمي · إدارة سوشيال · حملات إعلانية · تصميم مواقع كخدمة · هوية بصرية · كتابة محتوى ·
+   دعاية وإعلان · باقات/عرض سعر.
+4. **Three signals or more = competitor.** Two is not enough and the reason is measured, not guessed:
+   74 of the 101 two-signal sites carried the identical pair `سيو · حملات إعلانية`, which is an ads
+   script plus an SEO plugin on an ordinary store — one of them was a sweet shop.
+
+Removal means **archive, never delete**: copy the whole row into `leads_archive_competitor` (same
+pattern as `leads_archive_unreachable` / `leads_archive_no_phone`) with `evidence` and `evidence_hits`,
+then delete from `leads`. Check `meetings` / `contracts` / `lead_reports` first and say so if any exist.
+
 ## Management & monitoring tools (migration 009)
 
 Use these exact names (read `supabase/migrations/009_management_tools.sql` for details). Never invent columns.

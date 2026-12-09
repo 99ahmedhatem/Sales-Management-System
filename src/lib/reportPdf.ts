@@ -5,8 +5,11 @@
 // مقطّعة أو مقلوبة. المتصفح بيرسم العربي صح أصلاً، وبيدّي PDF مختار من المستخدم
 // بأي مقاس ورق — من غير أي مكتبة زيادة في الـ bundle.
 //
-// الهوية: هيدر غامق بلوجو انطلاق الحقيقي ولون الهوية، وجسم أبيض عشان يتقرا ويتطبع.
-// التقرير الغامق كله كان هيبقى شبه الموقع أكتر، بس بيستهلك حبر وبيتقرا أوحش مطبوع.
+// الهوية: الورقة كلها غامقة (#0a0a0a) باللايم #ddfd02 — نفس شكل التقرير التشويقي
+// اللي بيتبعت للعملاء على الواتس، عشان اللي يستلم الاتنين يحس إنهم من نفس الجهة.
+// ⚠ ده قرار أحمد بالنص، وبيلغي اللي كان مكتوب هنا قبل كده (جسم أبيض عشان الطباعة).
+// التنازل مقصود ومعروف: الورقة الغامقة بتتقرا أحلى على الشاشة والموبايل — وده
+// المسار الفعلي للتقرير — وبتستهلك حبر لو حد طبعها على ورق فعلاً.
 // اللوجو متضمَّن base64 عن قصد (شوف src/assets/intillaqLogo.ts): نافذة الطباعة
 // بتتفتح about:blank، فأي مسار نسبي مش هيتحمّل، وأي تحميل من الشبكة ممكن الطباعة
 // تسبقه والصورة تطلع فاضية.
@@ -57,9 +60,21 @@ export interface ReportPdfInput {
 
 const BRAND = INTILLAQ_BRAND;
 const BRAND_DEEP = '#2e3a00';
-const BRAND_TINT = '#f4f8e3';
-const INK = '#111111';
-const BAD = '#c0392b';
+/** خلفية اللايم الباهتة جوه الكروت الغامقة — لايم بشفافية، مش لون فاتح. */
+const BRAND_TINT = 'rgba(221,253,2,.07)';
+const INK = '#ececec';
+/** الأحمر لازم يفتح على خلفية غامقة: #c0392b على #0a0a0a مابيبانش. */
+const BAD = '#ff6f61';
+
+/* ألوان الورقة الغامقة. الأسماء وصفية عشان أي تعديل بعدين يبقى في مكان واحد. */
+const PAPER = '#0a0a0a';
+const SURFACE = '#141414';
+const SURFACE_2 = '#191919';
+const LINE = '#282828';
+const MUTED = '#a0a0a0';
+const DIM = '#787878';
+const GOOD = '#9fe870';
+const LINK = '#8ab4f8';
 
 function esc(value: unknown): string {
   return String(value ?? '')
@@ -591,23 +606,37 @@ function documentHtml(input: ReportPdfInput): string {
 <meta charset="utf-8">
 <title>تقرير — ${esc(input.clientName)}</title>
 <style>
-  @page { size: A4; margin: 14mm 12mm 20mm; }
+  /* ⚠ هامش الـ @page نفسه ما بيتلوّنش أبداً في الطباعة: لا خلفية html ولا عنصر
+     ثابت بإزاحات سالبة بيوصلوه (اتجرّبوا الاتنين، والنتيجة إطار أبيض حوالين
+     الورقة الغامقة على كل صفحة). فالهامش هنا صفر، والمسافات الآمنة متبنية جوه
+     الورقة بجدول: الـ thead بيكرّر مسافة فوق على كل صفحة، والـ tfoot بيكرّر
+     الفوتر تحتها — ودي كمان شالت حيلة position fixed القديمة للفوتر. */
+  @page { size: A4; margin: 0; }
   * { box-sizing: border-box; }
+  html { background: ${PAPER}; }
   body {
-    margin: 0; color: ${INK}; background: #fff;
+    margin: 0; color: ${INK}; background: ${PAPER};
     font-family: "Segoe UI", "Noto Naskh Arabic", "Arial", system-ui, sans-serif;
     font-size: 10.5pt; line-height: 1.7;
     -webkit-print-color-adjust: exact; print-color-adjust: exact;
   }
+  /* شبكة الورقة: صف واحد للمحتوى، ورأس وتذييل بيتكرروا على كل صفحة. */
+  table.page { width: 100%; border-collapse: collapse; }
+  table.page > thead td { height: 14mm; padding: 0; }
+  table.page > tbody > tr > td { padding: 0 12mm; vertical-align: top; }
+  table.page > tfoot td { padding: 6px 12mm 9mm; }
   .sheet { max-width: 186mm; margin: 0 auto; }
 
-  /* الهيدر: نفس إحساس الهوية — أسود بوهج زيتوني خفيف واللوجو اللايم */
+  /* الهيدر: نفس إحساس الهوية — أسود بوهج زيتوني خفيف واللوجو اللايم.
+     ⚠ على ورقة غامقة الوهج لوحده ما بيفرّقش الهيدر عن باقي الصفحة، فالإطار
+     الخفيف هو اللي بيحدّده — من غيره اللوجو بيطفو في الفراغ. */
   header.brand {
     background: #000 radial-gradient(120% 200% at 12% -50%, ${BRAND_DEEP} 0%, #000 62%);
+    border: 1px solid ${LINE};
     color: #fff; padding: 18px 24px 20px; border-radius: 14px; margin-bottom: 16px;
   }
   header.brand img { height: 34px; width: auto; display: block; }
-  .kicker { font-size: 9pt; color: #9c9c9c; margin: 12px 0 12px; }
+  .kicker { font-size: 9pt; color: ${MUTED}; margin: 12px 0 12px; }
   header.brand h1 { font-size: 21pt; margin: 0 0 8px; line-height: 1.35; }
   .byline { font-size: 9.5pt; color: #b9b9b9; margin: 0; }
   .pill {
@@ -615,56 +644,56 @@ function documentHtml(input: ReportPdfInput): string {
     font-size: 10pt; font-weight: 700; border-radius: 999px; padding: 5px 16px;
   }
 
-  .client-meta { font-size: 9.5pt; color: #555; margin: 0 0 3px; }
+  .client-meta { font-size: 9.5pt; color: ${MUTED}; margin: 0 0 3px; }
   .client-meta span { margin-inline-end: 14px; display: inline-block; }
-  .site { font-size: 9.5pt; color: #3a6ea5; }
+  .site { font-size: 9.5pt; color: ${LINK}; }
 
   h2 {
     font-size: 13.5pt; margin: 16px 0 8px; line-height: 1.4;
     padding-inline-start: 12px; border-inline-start: 5px solid ${BRAND};
   }
   p { margin: 0 0 8px; }
-  strong, b { color: #000; }
-  code { background: #f2f2f2; padding: 1px 5px; border-radius: 3px; font-size: 9.5pt; }
+  strong, b { color: #ffffff; }
+  code { background: ${SURFACE_2}; padding: 1px 5px; border-radius: 3px; font-size: 9.5pt; }
 
   /* الملخص التنفيذي */
   .callout {
-    background: ${BRAND_TINT}; border: 1px solid #e2ebc2; border-radius: 12px;
+    background: ${BRAND_TINT}; border: 1px solid rgba(221,253,2,.22); border-radius: 12px;
     padding: 12px 16px; margin: 0 0 6px;
   }
   .verdict {
-    border-inline-start: 4px solid ${BRAND}; background: #fafcf0;
+    border-inline-start: 4px solid ${BRAND}; background: ${SURFACE};
     padding: 10px 14px; border-radius: 8px; margin: 14px 0 6px;
   }
 
   table.grid { width: 100%; border-collapse: collapse; margin: 6px 0 4px; font-size: 10pt; }
   table.grid thead th {
-    background: #111; color: #fff; font-weight: 600; padding: 7px 12px; text-align: start;
+    background: ${BRAND}; color: #000; font-weight: 700; padding: 7px 12px; text-align: start;
   }
-  table.grid td, table.grid tbody th { padding: 5px 12px; border-bottom: 1px solid #ededed; text-align: start; }
-  table.grid tbody tr:nth-child(even) { background: #fafafa; }
-  table.two tbody th { width: 46%; font-weight: 600; color: #444; background: #fafafa; }
+  table.grid td, table.grid tbody th { padding: 5px 12px; border-bottom: 1px solid ${LINE}; text-align: start; }
+  table.grid tbody tr:nth-child(even) { background: ${SURFACE}; }
+  table.two tbody th { width: 46%; font-weight: 600; color: ${MUTED}; background: ${SURFACE_2}; }
   .t-name { font-weight: 600; }
-  .t-link { color: #3a6ea5; font-size: 9pt; word-break: break-all; }
-  .ok { color: #4a7c13; font-weight: 600; }
+  .t-link { color: ${LINK}; font-size: 9pt; word-break: break-all; }
+  .ok { color: ${GOOD}; font-weight: 600; }
   .bad { color: ${BAD}; font-weight: 600; }
-  .after-table { font-size: 9.5pt; color: #444; margin: 8px 0 0; }
+  .after-table { font-size: 9.5pt; color: ${MUTED}; margin: 8px 0 0; }
 
   .chips { margin: 10px 0 0; }
   .chip {
     display: inline-block; font-size: 9pt; border-radius: 999px;
-    padding: 3px 11px; margin: 0 0 6px 6px; border: 1px solid #e0e0e0;
+    padding: 3px 11px; margin: 0 0 6px 6px; border: 1px solid ${LINE};
   }
-  .chip-ok { background: ${BRAND_TINT}; border-color: #dce7b4; color: #3f6a10; }
-  .chip-bad { background: #fdf0ee; border-color: #f3d6d1; color: ${BAD}; }
+  .chip-ok { background: ${BRAND_TINT}; border-color: rgba(221,253,2,.3); color: ${BRAND}; }
+  .chip-bad { background: rgba(255,111,97,.1); border-color: rgba(255,111,97,.3); color: ${BAD}; }
 
   /* التشخيص في عمودين زي التقرير الأصلي */
   .cols { display: flex; gap: 12px; }
-  .col { flex: 1; border: 1px solid #e6e6e6; border-radius: 12px; padding: 12px 14px; }
-  .col-ok { background: ${BRAND_TINT}; border-color: #e2ebc2; }
-  .col-bad { background: #fff; }
+  .col { flex: 1; border: 1px solid ${LINE}; border-radius: 12px; padding: 12px 14px; }
+  .col-ok { background: ${BRAND_TINT}; border-color: rgba(221,253,2,.22); }
+  .col-bad { background: ${SURFACE}; }
   .col-head { font-weight: 700; font-size: 11pt; margin-bottom: 6px; }
-  .col-ok .col-head { color: #3f6a10; }
+  .col-ok .col-head { color: ${BRAND}; }
   .col-bad .col-head { color: ${BAD}; }
   .col ul { margin: 0; padding-inline-start: 16px; }
   .col li { margin-bottom: 5px; font-size: 9.5pt; }
@@ -674,13 +703,13 @@ function documentHtml(input: ReportPdfInput): string {
   ul.issues b { color: ${BAD}; }
   ul.qs { margin: 0; padding-inline-start: 18px; }
   ul.qs li { margin-bottom: 5px; }
-  li::marker { color: ${BRAND_DEEP}; }
+  li::marker { color: ${BRAND}; }
 
   /* التوصيات: رقم في دايرة لايم وكارت حواليه */
   ol.recs { list-style: none; margin: 0; padding: 0; }
   ol.recs li {
     display: flex; gap: 10px; align-items: flex-start;
-    border: 1px solid #e6e6e6; border-inline-end: 4px solid ${BRAND};
+    background: ${SURFACE}; border: 1px solid ${LINE}; border-inline-end: 4px solid ${BRAND};
     border-radius: 10px; padding: 8px 13px; margin-bottom: 6px;
   }
   .num {
@@ -692,15 +721,15 @@ function documentHtml(input: ReportPdfInput): string {
   /* رسم السرعة: بارات أفقية. كله divs مش SVG عن قصد — الطباعة بتتعامل مع
      الـ divs أضمن، و print-color-adjust فوق بيخلّي الخلفيات تطبع فعلاً. */
   .speedchart {
-    border: 1px solid #e6e6e6; border-radius: 12px; padding: 12px 14px 10px;
+    background: ${SURFACE}; border: 1px solid ${LINE}; border-radius: 12px; padding: 12px 14px 10px;
     margin: 8px 0 10px; page-break-inside: avoid; break-inside: avoid;
   }
-  .sb-head { font-size: 9pt; color: #666; margin-bottom: 10px; }
+  .sb-head { font-size: 9pt; color: ${MUTED}; margin-bottom: 10px; }
   .sb-row { display: flex; align-items: center; gap: 10px; margin-bottom: 7px; }
-  .sb-label { flex: none; width: 36%; font-size: 9.5pt; color: #333; }
+  .sb-label { flex: none; width: 36%; font-size: 9.5pt; color: ${INK}; }
   .sb-track {
     position: relative; flex: 1; height: 13px;
-    background: #f1f1f1; border-radius: 4px; overflow: hidden;
+    background: #2a2a2a; border-radius: 4px; overflow: hidden;
   }
   .sb-fill { height: 100%; background: ${BRAND}; border-radius: 4px; }
   .sb-over { background: ${BAD}; }
@@ -711,15 +740,15 @@ function documentHtml(input: ReportPdfInput): string {
     position: absolute; top: 0; bottom: 0; inset-inline-start: 50%;
     width: 0; border-inline-start: 1.5px dashed #fff;
   }
-  .sb-value { flex: none; width: 29%; font-size: 9pt; color: #444; }
+  .sb-value { flex: none; width: 29%; font-size: 9pt; color: ${MUTED}; }
   .sb-value b { font-size: 10pt; }
-  .sb-sub { color: #888; }
+  .sb-sub { color: ${DIM}; }
   .sb-scale {
     display: flex; justify-content: space-between;
-    font-size: 8pt; color: #999; margin-top: 4px;
+    font-size: 8pt; color: ${DIM}; margin-top: 4px;
     padding-inline-start: calc(36% + 10px); padding-inline-end: calc(29% + 10px);
   }
-  .sb-scale-mid { color: #666; }
+  .sb-scale-mid { color: ${MUTED}; }
 
   /* شريط بيفرّق النسخة الداخلية عن نسخة العميل — عشان اللي ماسك الورقة مطبوعة
      يعرف من نظرة إنها مش للإرسال، من غير ما يقرا المحتوى. */
@@ -730,33 +759,49 @@ function documentHtml(input: ReportPdfInput): string {
   }
 
   .warn {
-    background: #fdf6ec; border: 1px solid #f0dfc0; border-inline-start: 4px solid #d08700;
+    background: rgba(240,170,20,.1); border: 1px solid rgba(240,170,20,.3);
+    border-inline-start: 4px solid #f0aa14;
     border-radius: 10px; padding: 12px 16px; margin: 0 0 10px; font-size: 10pt;
   }
-  .warn-url { font-size: 9pt; color: #3a6ea5; margin-top: 4px; word-break: break-all; }
-  .warn-tail { font-size: 9.5pt; color: #6a5520; margin-top: 6px; }
-  .note { font-size: 9pt; color: #777; margin-top: 14px; }
+  .warn-url { font-size: 9pt; color: ${LINK}; margin-top: 4px; word-break: break-all; }
+  .warn-tail { font-size: 9.5pt; color: #e0c184; margin-top: 6px; }
+  .note { font-size: 9pt; color: ${DIM}; margin-top: 14px; }
   /* آخر قسم والملاحظة بيمشوا مع بعض: ورقة فيها سطر الملاحظة لوحده شكلها غلطة. */
   .tail { page-break-inside: avoid; break-inside: avoid; }
-  /* الفوتر بيتكرر تحت كل صفحة بدل ما يتزحلق لصفحة لوحده: position fixed في
-     الطباعة معناها «على كل ورقة»، والهامش السفلي في @page محجوز ليه. من غير كده
-     أي زيادة في المحتوى بتخلّي آخر ورقة فيها الفوتر بس — وده حصل فعلاً مرتين.
+  /* الفوتر بقى tfoot: المتصفح بيكرّره تحت كل صفحة ويحجز مكانه فعلاً، بدل
+     position fixed اللي كان بيحتاج هامش @page محجوز ليه بإيدنا.
      ⚠ ممنوع أي باك-تيك جوه نص الـ HTML ده: الملف كله تمبليت واحد، والباك-تيك
      بيقفله في النص وبيكسر البناء. */
   footer {
-    position: fixed; inset-inline: 0; bottom: 0;
-    padding-top: 6px; border-top: 1px solid #e6e6e6;
-    font-size: 8.5pt; color: #888;
+    padding-top: 6px; border-top: 1px solid ${LINE};
+    font-size: 8.5pt; color: ${DIM};
     display: flex; justify-content: space-between; gap: 12px;
   }
-  footer b { color: #333; letter-spacing: .04em; }
+  footer b { color: ${BRAND}; letter-spacing: .04em; }
 
   /* ما نقطعش قسم على صفحتين من غير داعي */
   h2 { page-break-after: avoid; break-after: avoid; }
-  table, .cols, .callout, ol.recs li, .chips { page-break-inside: avoid; break-inside: avoid; }
+  .cols, .callout, ol.recs li, .chips { page-break-inside: avoid; break-inside: avoid; }
+  /* ⚠ الجدول نفسه مسموح يتقسم، والممنوع هو قطع الصف. جدول «القراءات التقنية»
+     فيه ١٦ صف، ولو منعنا قطعه بيتنقل بالكامل للصفحة اللي بعدها ويسيب نص ورقة
+     فاضية وراه — وده كان بيحصل فعلاً. الصف ما بينقسمش، فالجدول بيفضل مقروء. */
+     ⚠ لازم تتحدد بـ .sheet: جدول الورقة الخارجي صفه الوحيد شايل المحتوى كله،
+     ولو منعنا قطع الصف فيه التقرير هيحاول يتحشر في صفحة واحدة. */
+  .sheet table { page-break-inside: auto; break-inside: auto; }
+  .sheet tr { page-break-inside: avoid; break-inside: avoid; }
+  .sheet thead { display: table-header-group; }
 </style>
 </head>
 <body>
+<table class="page">
+<thead><tr><td></td></tr></thead>
+<tfoot><tr><td>
+  <footer>
+    <span><b>INTILLAQ</b> · intillaq.com</span>
+    <span>تقرير تحليل العميل — ${esc(monthYear)}</span>
+  </footer>
+</td></tr></tfoot>
+<tbody><tr><td>
   <div class="sheet">
     <header class="brand">
       <img src="${INTILLAQ_LOGO_DATA_URI}" alt="intillaq">
@@ -770,12 +815,9 @@ function documentHtml(input: ReportPdfInput): string {
     ${input.website ? `<p class="client-meta site" dir="ltr">${esc(input.website)}</p>` : ''}
 
     ${body}
-
-    <footer>
-      <span><b>INTILLAQ</b> · intillaq.com</span>
-      <span>تقرير تحليل العميل — ${esc(monthYear)}</span>
-    </footer>
   </div>
+</td></tr></tbody>
+</table>
 </body>
 </html>`;
 }

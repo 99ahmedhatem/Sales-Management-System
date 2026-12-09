@@ -206,6 +206,19 @@ repeated the same failure one level down. 095 therefore also adds `competitor_re
 `competitor_review_resolve(lead, is_competitor)` and the "محتاج مراجعة" tab in
 `AdminCompetitors.tsx`. Before adding any new queue state, add the screen that shows it.
 
+### ⚠ A new sheet is screened only if it reaches the front of the queue (migration 099)
+
+The import trigger and the cron were both running, and a newly imported sheet would still have
+gone unscreened for **9½ hours**: the batch was picked with `order by queued_at` alone, and the
+base sweep had 23,000 rows sitting in front of it at 40/minute. Reps could have started calling
+those leads before the filter read a single one of their sites.
+
+099 orders the batch by `strict, queued_at`, so non-strict rows — the new imports — always go
+first and the sweep takes what is left of the 40.
+
+**The general rule: "the trigger fires and the cron runs" does not mean new data is screened.**
+Check that it reaches its turn, not only that it entered the queue.
+
 **Before any outbound batch, re-read the screen's own coverage**, not just its verdicts:
 `select state, count(*) from competitor_queue group by 1`. At the time of the incident only
 18% of the base had been screened at all, which no per-lead check would have revealed.

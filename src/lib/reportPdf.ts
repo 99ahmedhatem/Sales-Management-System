@@ -58,23 +58,25 @@ export interface ReportPdfInput {
   audience?: 'client' | 'team';
 }
 
+/* ألوان الورقة. جسم أبيض وبلوكات غامقة — نفس تقسيم التقرير اللي أحمد اعتمده.
+   ⚠ اللايم (#ddfd02) مايتكتبش بيه نص على الأبيض: التباين تحت 1.5:1 ومش مقروء.
+   فاللايم للبلوكات الغامقة بس، و ACCENT (زيتوني من نفس العيلة) للعناوين
+   والأرقام على الصفحات البيضا. */
 const BRAND = INTILLAQ_BRAND;
+/* الورقة غامقة بالكامل. على الغامق اللايم بيتقرا نص عادي، فهو لون العناوين
+   والأرقام مباشرةً — مش خطوط وخلفيات بس زي ما كان لازم على الأبيض. */
+const ACCENT = INTILLAQ_BRAND;
+const ACCENT_SOFT = 'rgba(221,253,2,.10)';
 const BRAND_DEEP = '#2e3a00';
-/** خلفية اللايم الباهتة جوه الكروت الغامقة — لايم بشفافية، مش لون فاتح. */
-const BRAND_TINT = 'rgba(221,253,2,.07)';
-const INK = '#ececec';
-/** الأحمر لازم يفتح على خلفية غامقة: #c0392b على #0a0a0a مابيبانش. */
-const BAD = '#ff6f61';
-
-/* ألوان الورقة الغامقة. الأسماء وصفية عشان أي تعديل بعدين يبقى في مكان واحد. */
+const DARK = '#0a0a0a';
 const PAPER = '#0a0a0a';
 const SURFACE = '#141414';
-const SURFACE_2 = '#191919';
-const LINE = '#282828';
-const MUTED = '#a0a0a0';
-const DIM = '#787878';
+const INK = '#eaeaea';
+const LINE = '#262626';
+const MUTED = '#9b9b9b';
+const DIM = '#757575';
 const GOOD = '#9fe870';
-const LINK = '#8ab4f8';
+const BAD = '#ff6f61';
 
 function esc(value: unknown): string {
   return String(value ?? '')
@@ -90,8 +92,21 @@ function inline(text: unknown): string {
 }
 
 /** عنوان قسم بالشريط اللايم. */
-function section(title: string, body: string): string {
-  return body ? `<h2>${esc(title)}</h2>${body}` : '';
+/**
+ * رأس القسم: رقم كبير بلاتيني صغير تحته على الشمال، والعنوان على اليمين وآخر
+ * كلمة فيه بلون الهوية. `accent` هي الجزء اللي يتلوّن — لو مش موجود العنوان
+ * كله بيفضل أسود. بترجّع نص فاضي لو مفيش محتوى، فالعنوان ما يظهرش لوحده.
+ */
+function section(num: number, latin: string, title: string, body: string, accent = ''): string {
+  if (!body) return '';
+  const heading = accent && title.endsWith(accent)
+    ? `${esc(title.slice(0, -accent.length))}<span>${esc(accent)}</span>`
+    : esc(title);
+  const n = String(num).padStart(2, '0');
+  return `<div class="sec">
+    <div class="sec-head"><h2>${heading}</h2></div>
+    <div class="sec-n"><b>${n}</b><i>${esc(latin)}</i></div>
+  </div>${body}`;
 }
 
 const LATIN_DIGITS = 'ar-EG-u-nu-latn';
@@ -551,51 +566,74 @@ function documentHtml(input: ReportPdfInput): string {
   const readScope = pagesRead > 1
     ? `${pagesRead.toLocaleString(LATIN_DIGITS)} صفحات من الموقع`
     : 'الصفحة الرئيسية للموقع';
+  // شريط الأربع أرقام على الغلاف: أول نظرة بتجاوب على الأسئلة البديهية قبل ما
+  // حد يقلّب. كله مقروء من facts — مفيش رقم هنا متحسوب أو متقدَّر.
+  const f = input.facts ?? {};
+  const fSpeed = (f.speed ?? {}) as Record<string, unknown>;
+  const fDomain = (f.domain ?? {}) as Record<string, unknown>;
+  const ageYears = Number(fDomain.age_years ?? 0);
+  const tags = Array.isArray(f.marketing_tags) ? f.marketing_tags.length : 0;
+  const socials = Number(f.social_count ?? 0);
+  const loadMs = Number(fSpeed.total_ms ?? f.load_ms ?? 0);
+  // الوحدة بتروح في السطر الصغير تحت الرقم، مش جنبه: رقم لاتيني وجنبه كلمة
+  // عربية في سطر RTL بيلزقوا في بعض ويتقروا كإنهم كلمة واحدة («ثانية1.8»).
+  const stat = (value: string, unit: string, label: string) =>
+    `<div class="cover-stat"><b>${esc(value)}</b><span>${esc(unit ? `${label} · ${unit}` : label)}</span></div>`;
+  const coverStats = `<div class="cover-stats">
+    ${stat(String(f.platform ?? '—'), '', 'المنصة')}
+    ${stat(loadMs > 0 ? (loadMs / 1000).toFixed(1) : '—', loadMs > 0 ? 'ثانية' : '', 'زمن التحميل')}
+    ${stat(String(tags), '', 'أدوات تتبّع')}
+    ${ageYears > 0
+      ? stat(ageYears.toLocaleString(LATIN_DIGITS), 'سنة', 'عمر الدومين')
+      : stat(String(socials), '', 'حساب تواصل')}
+  </div>`;
+
   const provenance = `<p class="note">ملاحظة: كل الأرقام أعلاه مقروءة آليًا من ${readScope} بتاريخ ${esc(when)}، وقابلة للتغيّر. وجود بكسل تتبع معناه إن الأداة مركّبة — مش دليل على حملة شغالة دلوقتي.</p>`;
 
   const body = hasSections
     ? `
       ${unreadableNotice(input.facts)}
 
-      ${r?.summary ? section('الملخص التنفيذي', `<div class="callout">${inline(r.summary)}</div>`) : ''}
+      ${r?.summary ? section(1, 'SUMMARY', 'الملخّص التنفيذي', `<div class="callout">${inline(r.summary)}</div>`, 'التنفيذي') : ''}
 
-      ${section('الحضور على المنصات', platformsTable(input.facts))}
+      ${section(2, 'PRESENCE', 'الحضور على المنصات', platformsTable(input.facts), 'المنصات')}
 
-      ${section('قراءات تقنية من الصفحة الرئيسية', technicalTable(input.facts) + trustTable(input.facts))}
+      ${section(3, 'TECHNICAL', 'القراءات التقنية',
+        technicalTable(input.facts) + trustTable(input.facts)
+        + (r?.seo ? `<p class="after-table">${inline(r.seo)}</p>` : '')
+        + (r?.site ? `<p class="after-table">${inline(r.site)}</p>` : '')
+        + pagesTable(input.facts) + siteChecksTable(input.facts), 'التقنية')}
 
-      ${section('التشخيص: ما الذي يعمل وما الذي لا يعمل', diagnosisHtml(works, fails))}
+      ${section(4, 'SPEED', 'سرعة الموقع', (r?.speed ? `<p>${inline(r.speed)}</p>` : '')
+        + speedChart(input.facts) + imagesChart(input.facts) + speedTable(input.facts), 'الموقع')}
 
-      ${r?.seo ? section('تحليل السيو', `<p>${inline(r.seo)}</p>`) : ''}
+      ${section(5, 'DIAGNOSIS', 'ما يعمل وما لا يعمل', diagnosisHtml(works, fails), 'لا يعمل')}
 
-      ${section('الموقع ككل والمشاكل اللي فيه',
-        (r?.site ? `<p>${inline(r.site)}</p>` : '') + pagesTable(input.facts) + siteChecksTable(input.facts))}
+      ${r?.verdict ? `<div class="verdict">${inline(r.verdict)}<span class="verdict-tag">— الخلاصة</span></div>` : ''}
 
-      ${section('سرعة الموقع', (r?.speed ? `<p>${inline(r.speed)}</p>` : '')
-        + speedChart(input.facts) + imagesChart(input.facts) + speedTable(input.facts))}
+      ${section(6, 'ISSUES', 'مشاكل تقنية يجب إصلاحها', issuesHtml(r?.issues ?? []), 'يجب إصلاحها')}
 
-      ${r?.verdict ? `<p class="verdict"><b>الخلاصة:</b> ${inline(r.verdict)}</p>` : ''}
-
-      ${section('مشاكل تقنية يجب إصلاحها', issuesHtml(r?.issues ?? []))}
-
-      ${section('التوصيات — بالأولوية', recommendationsHtml(r?.recommendations ?? []))}
+      ${section(7, 'ACTIONS', 'التوصيات بالأولوية', recommendationsHtml(r?.recommendations ?? []), 'بالأولوية')}
 
       <div class="tail">
         ${input.audience === 'team'
-          ? section('أسئلة يسألها السيلز في المكالمة',
+          ? section(8, 'CALL', 'أسئلة المكالمة',
               (r?.questions ?? []).length
                 ? `<div class="internal">للاستخدام الداخلي — مش للإرسال للعميل</div>
                    <ul class="qs">${(r?.questions ?? []).map(q => `<li>${inline(q)}</li>`).join('')}</ul>`
-                : '')
+                : '', 'المكالمة')
           : ''}
         ${provenance}
       </div>
     `
     : `
       ${unreadableNotice(input.facts)}
-      ${section('الحضور على المنصات', platformsTable(input.facts))}
-      ${section('قراءات تقنية من الصفحة الرئيسية', technicalTable(input.facts) + trustTable(input.facts))}
-      ${section('الموقع ككل والمشاكل اللي فيه', pagesTable(input.facts) + siteChecksTable(input.facts))}
-      ${section('سرعة الموقع', speedChart(input.facts) + imagesChart(input.facts) + speedTable(input.facts))}
+      ${section(1, 'PRESENCE', 'الحضور على المنصات', platformsTable(input.facts), 'المنصات')}
+      ${section(2, 'TECHNICAL', 'القراءات التقنية',
+        technicalTable(input.facts) + trustTable(input.facts)
+        + pagesTable(input.facts) + siteChecksTable(input.facts), 'التقنية')}
+      ${section(3, 'SPEED', 'سرعة الموقع',
+        speedChart(input.facts) + imagesChart(input.facts) + speedTable(input.facts), 'الموقع')}
       ${legacyMarkdown(input.reportMd || 'مفيش تحليل مكتوب في التقرير ده.')}
       ${provenance}
     `;
@@ -608,191 +646,244 @@ function documentHtml(input: ReportPdfInput): string {
 <style>
   /* ⚠ هامش الـ @page نفسه ما بيتلوّنش أبداً في الطباعة: لا خلفية html ولا عنصر
      ثابت بإزاحات سالبة بيوصلوه (اتجرّبوا الاتنين، والنتيجة إطار أبيض حوالين
-     الورقة الغامقة على كل صفحة). فالهامش هنا صفر، والمسافات الآمنة متبنية جوه
+     أي بلوك غامق على كل صفحة). فالهامش هنا صفر، والمسافات الآمنة متبنية جوه
      الورقة بجدول: الـ thead بيكرّر مسافة فوق على كل صفحة، والـ tfoot بيكرّر
-     الفوتر تحتها — ودي كمان شالت حيلة position fixed القديمة للفوتر. */
+     الفوتر تحتها. وده كمان اللي بيخلّي الغلاف الغامق يوصل لحرف الورقة. */
   @page { size: A4; margin: 0; }
   * { box-sizing: border-box; }
-  html { background: ${PAPER}; }
+  html, body { background: ${PAPER}; }
   body {
-    margin: 0; color: ${INK}; background: ${PAPER};
+    margin: 0; color: ${INK};
     font-family: "Segoe UI", "Noto Naskh Arabic", "Arial", system-ui, sans-serif;
-    font-size: 10.5pt; line-height: 1.7;
+    font-size: 10.5pt; line-height: 1.75;
     -webkit-print-color-adjust: exact; print-color-adjust: exact;
   }
-  /* شبكة الورقة: صف واحد للمحتوى، ورأس وتذييل بيتكرروا على كل صفحة. */
   table.page { width: 100%; border-collapse: collapse; }
   table.page > thead td { height: 14mm; padding: 0; }
   table.page > tbody > tr > td { padding: 0 12mm; vertical-align: top; }
   table.page > tfoot td { padding: 6px 12mm 9mm; }
-  .sheet { max-width: 186mm; margin: 0 auto; }
 
-  /* الهيدر: نفس إحساس الهوية — أسود بوهج زيتوني خفيف واللوجو اللايم.
-     ⚠ على ورقة غامقة الوهج لوحده ما بيفرّقش الهيدر عن باقي الصفحة، فالإطار
-     الخفيف هو اللي بيحدّده — من غيره اللوجو بيطفو في الفراغ. */
-  header.brand {
-    background: #000 radial-gradient(120% 200% at 12% -50%, ${BRAND_DEEP} 0%, #000 62%);
-    border: 1px solid ${LINE};
-    color: #fff; padding: 18px 24px 20px; border-radius: 14px; margin-bottom: 16px;
+  /* ── الغلاف ─────────────────────────────────────────────────────────
+     بلوك غامق بيخرج لحرف الورقة بهوامش سالبة: -14mm فوق بتاكل مسافة الـ
+     thead، و-12mm على الجنبين بتاكل حشو الخلية. */
+  /* الغلاف صفحة لوحده زي المرجع: الارتفاع بيملا الورقة (297mm ناقص مسافة
+     الـ thead والفوتر) وبعده كسر صفحة، فالمحتوى بيبدأ نضيف من صفحة 2. */
+  /* ⚠ الغلاف **برّا** جدول الورقة، مش جواه. جوه الجدول المسافة العلوية
+     (thead) بتفضل بيضا فوقه مهما حطينا هامش سالب، فكان بيطلع شريط أبيض على
+     رأس الغلاف. وبرّا الجدول بياخد الورقة كلها من حرف لحرف، وكمان بيستغنى
+     عن الفوتر في صفحة الغلاف — وده الصح أصلاً. */
+  .cover {
+    /* الورقة كلها غامقة دلوقتي، فالغلاف محتاج حاجة تفرّقه: وهج زيتوني من
+       الهوية بيدي عمق من غير ما يغيّر اللون. */
+    background: ${DARK} radial-gradient(85% 42% at 50% -6%, ${BRAND_DEEP} 0%, ${DARK} 62%);
+    color: #fff;
+    height: 297mm; padding: 56mm 26mm 26mm;
+    page-break-after: always; break-after: page;
   }
-  header.brand img { height: 34px; width: auto; display: block; }
-  .kicker { font-size: 9pt; color: ${MUTED}; margin: 12px 0 12px; }
-  header.brand h1 { font-size: 21pt; margin: 0 0 8px; line-height: 1.35; }
-  .byline { font-size: 9.5pt; color: #b9b9b9; margin: 0; }
-  .pill {
-    display: inline-block; margin-top: 14px; background: ${BRAND}; color: #000;
-    font-size: 10pt; font-weight: 700; border-radius: 999px; padding: 5px 16px;
+  /* ⚠ اللوجو اتنسي في أول نسخة من الغلاف الجديد — ورقة من غير لوجو مش
+     هوية. لو الغلاف اتغيّر تاني، ده أول حاجة تتأكد منها. */
+  .cover-logo { text-align: center; margin-bottom: 7mm; }
+  .cover-logo img { height: 30px; width: auto; }
+  .cover-kicker {
+    font-size: 8.5pt; letter-spacing: .22em; color: ${DIM};
+    text-align: center; margin-bottom: 22mm;
   }
+  .cover-eyebrow {
+    display: flex; align-items: center; justify-content: center; gap: 12px;
+    font-size: 9pt; color: ${DIM}; margin-bottom: 10px;
+  }
+  .cover-eyebrow i { display: block; width: 52px; height: 1px; background: ${BRAND}; }
+  .cover h1 {
+    font-size: 30pt; line-height: 1.3; margin: 0 0 16px; text-align: center; font-weight: 700;
+  }
+  .cover h1 span { color: ${BRAND}; }
+  .cover-lede {
+    font-size: 10.5pt; color: #cfcfcf; text-align: center;
+    max-width: 118mm; margin: 0 auto 22mm; line-height: 1.9;
+  }
+  .cover-stats {
+    display: flex; border-top: 1px solid #2c2c2c; padding-top: 14px;
+  }
+  .cover-stat { flex: 1; text-align: center; border-inline-start: 1px solid #2c2c2c; }
+  .cover-stat:first-child { border-inline-start: 0; }
+  .cover-stat b { display: block; font-size: 19pt; font-weight: 600; line-height: 1.2; }
+  .cover-stat b em { font-style: normal; font-size: 11pt; color: ${BRAND}; }
+  .cover-stat span {
+    display: block; font-size: 7.5pt; letter-spacing: .14em; color: ${DIM}; margin-top: 4px;
+  }
+  .cover-meta {
+    font-size: 8.5pt; color: ${DIM}; text-align: center;
+    margin: 16px auto 0; max-width: 140mm; line-height: 2.1;
+  }
+  .cover-meta span { margin-inline-end: 14px; white-space: nowrap; }
 
-  .client-meta { font-size: 9.5pt; color: ${MUTED}; margin: 0 0 3px; }
-  .client-meta span { margin-inline-end: 14px; display: inline-block; }
-  .site { font-size: 9.5pt; color: ${LINK}; }
-
-  h2 {
-    font-size: 13.5pt; margin: 16px 0 8px; line-height: 1.4;
-    padding-inline-start: 12px; border-inline-start: 5px solid ${BRAND};
+  /* ── رأس القسم: الرقم على الشمال والعنوان على اليمين ───────────────── */
+  .sec { display: flex; align-items: flex-start; gap: 16px; margin: 18px 0 10px; }
+  .sec-head { flex: 1; }
+  .sec h2 {
+    font-size: 15pt; font-weight: 700; margin: 0; line-height: 1.4; text-align: start;
   }
+  .sec h2 span { color: ${ACCENT}; }
+  /* خط لايم رفيع تحت العنوان: الهوية بتبان من غير ما نكتب بلايم على أبيض. */
+  .sec-head::after {
+    content: ''; display: block; width: 46px; height: 3px;
+    background: ${BRAND}; margin-top: 7px;
+  }
+  /* الرقم في مربع أسود واللايم جواه — أعلى تباين ممكن، وبيدي الورقة لون
+     الهوية الحقيقي بدل الزيتوني لوحده. */
+  .sec-n { flex: none; width: 54px; text-align: center; }
+  .sec-n b {
+    display: block; background: ${BRAND}; color: #000;
+    font-size: 15pt; font-weight: 700; line-height: 1; padding: 9px 0; border-radius: 4px;
+  }
+  .sec-n i {
+    display: block; font-style: normal; font-size: 6.5pt;
+    letter-spacing: .18em; color: ${DIM}; margin-top: 5px;
+  }
+  .sec-lede { font-size: 9.5pt; color: ${MUTED}; margin: -4px 0 10px; }
+
   p { margin: 0 0 8px; }
   strong, b { color: #ffffff; }
-  code { background: ${SURFACE_2}; padding: 1px 5px; border-radius: 3px; font-size: 9.5pt; }
+  code { background: #1b1b1b; padding: 1px 5px; border-radius: 3px; font-size: 9.5pt; }
 
-  /* الملخص التنفيذي */
-  .callout {
-    background: ${BRAND_TINT}; border: 1px solid rgba(221,253,2,.22); border-radius: 12px;
-    padding: 12px 16px; margin: 0 0 6px;
-  }
-  .verdict {
-    border-inline-start: 4px solid ${BRAND}; background: ${SURFACE};
-    padding: 10px 14px; border-radius: 8px; margin: 14px 0 6px;
-  }
-
-  table.grid { width: 100%; border-collapse: collapse; margin: 6px 0 4px; font-size: 10pt; }
+  /* ── جداول: سطور رفيعة، العمود الأول رمادي صغير ───────────────────── */
+  table.grid { width: 100%; border-collapse: collapse; margin: 4px 0; font-size: 9.5pt; }
   table.grid thead th {
-    background: ${BRAND}; color: #000; font-weight: 700; padding: 7px 12px; text-align: start;
+    font-size: 8pt; font-weight: 600; color: ${MUTED}; text-align: start;
+    padding: 0 10px 8px; border-bottom: 2px solid ${BRAND};
   }
-  table.grid td, table.grid tbody th { padding: 5px 12px; border-bottom: 1px solid ${LINE}; text-align: start; }
-  table.grid tbody tr:nth-child(even) { background: ${SURFACE}; }
-  table.two tbody th { width: 46%; font-weight: 600; color: ${MUTED}; background: ${SURFACE_2}; }
+  table.grid td, table.grid tbody th {
+    padding: 9px 10px; border-bottom: 1px solid ${LINE}; text-align: start; vertical-align: top;
+  }
+  table.two tbody th { width: 34%; font-weight: 400; color: ${MUTED}; font-size: 9pt; }
   .t-name { font-weight: 600; }
-  .t-link { color: ${LINK}; font-size: 9pt; word-break: break-all; }
+  .t-link { color: ${MUTED}; font-size: 8.5pt; word-break: break-all; }
   .ok { color: ${GOOD}; font-weight: 600; }
   .bad { color: ${BAD}; font-weight: 600; }
-  .after-table { font-size: 9.5pt; color: ${MUTED}; margin: 8px 0 0; }
+  .after-table { font-size: 9pt; color: ${MUTED}; margin: 8px 0 0; }
 
+  /* ── بلوك اقتباس غامق ─────────────────────────────────────────────── */
+  .callout, .verdict {
+    background: ${SURFACE}; color: #fff; padding: 20px 22px; margin: 10px 0 14px;
+    border-inline-start: 4px solid ${BRAND};
+    text-align: center; font-size: 12pt; line-height: 1.85;
+  }
+  .callout b, .verdict b { color: ${BRAND}; }
+  .verdict-tag {
+    display: block; font-size: 8.5pt; color: ${DIM}; margin-top: 12px; letter-spacing: .1em;
+  }
+
+  /* ── كروت: رمادي فاتح بحرف ملوّن (زي كروت SWOT في المرجع) ─────────── */
   .chips { margin: 10px 0 0; }
   .chip {
-    display: inline-block; font-size: 9pt; border-radius: 999px;
-    padding: 3px 11px; margin: 0 0 6px 6px; border: 1px solid ${LINE};
+    display: inline-block; font-size: 8.5pt; border-radius: 3px;
+    padding: 3px 10px; margin: 0 0 6px 6px; background: #1a1a1a; color: ${MUTED};
   }
-  .chip-ok { background: ${BRAND_TINT}; border-color: rgba(221,253,2,.3); color: ${BRAND}; }
-  .chip-bad { background: rgba(255,111,97,.1); border-color: rgba(255,111,97,.3); color: ${BAD}; }
+  .chip-ok { color: ${GOOD}; background: ${ACCENT_SOFT}; }
+  .chip-bad { color: ${BAD}; }
 
-  /* التشخيص في عمودين زي التقرير الأصلي */
   .cols { display: flex; gap: 12px; }
-  .col { flex: 1; border: 1px solid ${LINE}; border-radius: 12px; padding: 12px 14px; }
-  .col-ok { background: ${BRAND_TINT}; border-color: rgba(221,253,2,.22); }
-  .col-bad { background: ${SURFACE}; }
-  .col-head { font-weight: 700; font-size: 11pt; margin-bottom: 6px; }
-  .col-ok .col-head { color: ${BRAND}; }
+  .col { flex: 1; background: ${SURFACE}; border-radius: 4px; padding: 14px 16px; }
+  .col-ok { border-inline-end: 3px solid ${GOOD}; }
+  .col-bad { border-inline-end: 3px solid ${BAD}; }
+  .col-head { font-weight: 700; font-size: 10.5pt; margin-bottom: 8px; }
+  .col-head em { font-style: normal; font-size: 7.5pt; letter-spacing: .16em; color: ${DIM}; }
+  .col-ok .col-head { color: ${GOOD}; }
   .col-bad .col-head { color: ${BAD}; }
-  .col ul { margin: 0; padding-inline-start: 16px; }
-  .col li { margin-bottom: 5px; font-size: 9.5pt; }
+  .col ul { margin: 0; padding-inline-start: 16px; font-size: 9.5pt; }
+  .col li { margin-bottom: 6px; }
 
-  ul.issues { margin: 0; padding-inline-start: 18px; }
-  ul.issues li { margin-bottom: 7px; }
+  ul.issues { margin: 0; padding: 0; list-style: none; }
+  ul.issues li { margin-bottom: 8px; font-size: 9.5pt; }
   ul.issues b { color: ${BAD}; }
-  ul.qs { margin: 0; padding-inline-start: 18px; }
+  ul.qs { margin: 0; padding-inline-start: 18px; font-size: 9.5pt; }
   ul.qs li { margin-bottom: 5px; }
-  li::marker { color: ${BRAND}; }
+  li::marker { color: ${ACCENT}; }
 
-  /* التوصيات: رقم في دايرة لايم وكارت حواليه */
-  ol.recs { list-style: none; margin: 0; padding: 0; }
+  /* ⚠ الرقم جاي من الـ HTML في span.num — ممنوع يتزاد counter في ::before،
+     وإلا بيطلع مرتين جنب بعض (01 1). حصل فعلاً. */
+  ol.recs { margin: 0; padding: 0; list-style: none; }
   ol.recs li {
-    display: flex; gap: 10px; align-items: flex-start;
-    background: ${SURFACE}; border: 1px solid ${LINE}; border-inline-end: 4px solid ${BRAND};
-    border-radius: 10px; padding: 8px 13px; margin-bottom: 6px;
+    display: flex; gap: 12px; align-items: flex-start;
+    border-bottom: 1px solid ${LINE}; padding: 10px 0; font-size: 9.5pt;
   }
-  .num {
-    flex: none; width: 21px; height: 21px; border-radius: 6px; background: ${BRAND};
-    color: #000; font-weight: 700; font-size: 9.5pt; text-align: center; line-height: 21px;
+  ol.recs .num {
+    flex: none; width: 22px; font-size: 11pt; font-weight: 600;
+    color: ${ACCENT}; line-height: 1.5;
   }
-  .rec-body { flex: 1; }
+  ol.recs .rec-body { flex: 1; }
 
-  /* رسم السرعة: بارات أفقية. كله divs مش SVG عن قصد — الطباعة بتتعامل مع
-     الـ divs أضمن، و print-color-adjust فوق بيخلّي الخلفيات تطبع فعلاً. */
-  .speedchart {
-    background: ${SURFACE}; border: 1px solid ${LINE}; border-radius: 12px; padding: 12px 14px 10px;
-    margin: 8px 0 10px; page-break-inside: avoid; break-inside: avoid;
-  }
-  .sb-head { font-size: 9pt; color: ${MUTED}; margin-bottom: 10px; }
-  .sb-row { display: flex; align-items: center; gap: 10px; margin-bottom: 7px; }
-  .sb-label { flex: none; width: 36%; font-size: 9.5pt; color: ${INK}; }
-  .sb-track {
-    position: relative; flex: 1; height: 13px;
-    background: #2a2a2a; border-radius: 4px; overflow: hidden;
-  }
-  .sb-fill { height: 100%; background: ${BRAND}; border-radius: 4px; }
-  .sb-over { background: ${BAD}; }
-  /* الحد الموصى به: خط رأسي في نص المسار بالظبط */
-  /* ⚠ الخط أبيض مش رمادي: لما البار بيعدّي الحد، الخط بيبقى فوق لون مليان —
-     ورمادي على أحمر مابيبانش، والحد هو أهم حاجة في الرسمة كلها. */
+  /* ── رسم السرعة ───────────────────────────────────────────────────── */
+  .speedchart { margin: 8px 0 10px; page-break-inside: avoid; break-inside: avoid; }
+  .sb-head { font-size: 8.5pt; color: ${MUTED}; margin-bottom: 10px; }
+  .sb-row { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+  .sb-label { flex: none; width: 36%; font-size: 9pt; }
+  .sb-track { position: relative; flex: 1; height: 10px; background: #262626; border-radius: 2px; overflow: hidden; }
+  /* ⚠ من غير .sb-fill البارات بتطلع فاضية والرسم بيبقى بلا معنى — حصل فعلاً
+     لما الستايل اتكتب من أول وجديد. أي تغيير في الستايل لازم يتبعه رندر وبص. */
+  .sb-fill { position: absolute; inset-inline-start: 0; top: 0; bottom: 0; background: ${ACCENT}; }
+  .sb-fill.sb-over { background: ${BAD}; }
   .sb-limit {
-    position: absolute; top: 0; bottom: 0; inset-inline-start: 50%;
-    width: 0; border-inline-start: 1.5px dashed #fff;
+    position: absolute; inset-inline-start: 50%; top: 0; bottom: 0;
+    border-inline-start: 1px dashed #7a7a7a;
   }
-  .sb-value { flex: none; width: 29%; font-size: 9pt; color: ${MUTED}; }
-  .sb-value b { font-size: 10pt; }
+  .sb-value { flex: none; width: 29%; font-size: 8.5pt; color: ${MUTED}; }
+  .sb-value b { font-size: 10pt; color: #fff; }
   .sb-sub { color: ${DIM}; }
   .sb-scale {
-    display: flex; justify-content: space-between;
-    font-size: 8pt; color: ${DIM}; margin-top: 4px;
+    display: flex; justify-content: space-between; font-size: 7.5pt; color: ${DIM}; margin-top: 4px;
     padding-inline-start: calc(36% + 10px); padding-inline-end: calc(29% + 10px);
   }
   .sb-scale-mid { color: ${MUTED}; }
 
-  /* شريط بيفرّق النسخة الداخلية عن نسخة العميل — عشان اللي ماسك الورقة مطبوعة
-     يعرف من نظرة إنها مش للإرسال، من غير ما يقرا المحتوى. */
+  .warn {
+    background: rgba(240,170,20,.10); border-inline-end: 3px solid #f0aa14;
+    padding: 14px 16px; margin: 0 0 12px; font-size: 9.5pt;
+  }
+  .warn-url { font-size: 8.5pt; color: ${MUTED}; margin-top: 4px; word-break: break-all; }
+  .warn-tail { font-size: 9pt; color: #e0c184; margin-top: 6px; }
+  .note { font-size: 8.5pt; color: ${DIM}; margin-top: 14px; }
   .internal {
-    display: inline-block; margin-bottom: 6px; padding: 2px 8px;
-    border: 1px solid ${BAD}; border-radius: 4px;
-    color: ${BAD}; font-size: 8.5pt; font-weight: 700;
+    display: inline-block; font-size: 8pt; color: ${BAD};
+    border: 1px solid rgba(255,111,97,.35); border-radius: 3px; padding: 2px 9px; margin-bottom: 8px;
   }
 
-  .warn {
-    background: rgba(240,170,20,.1); border: 1px solid rgba(240,170,20,.3);
-    border-inline-start: 4px solid #f0aa14;
-    border-radius: 10px; padding: 12px 16px; margin: 0 0 10px; font-size: 10pt;
-  }
-  .warn-url { font-size: 9pt; color: ${LINK}; margin-top: 4px; word-break: break-all; }
-  .warn-tail { font-size: 9.5pt; color: #e0c184; margin-top: 6px; }
-  .note { font-size: 9pt; color: ${DIM}; margin-top: 14px; }
-  /* آخر قسم والملاحظة بيمشوا مع بعض: ورقة فيها سطر الملاحظة لوحده شكلها غلطة. */
-  .tail { page-break-inside: avoid; break-inside: avoid; }
-  /* الفوتر بقى tfoot: المتصفح بيكرّره تحت كل صفحة ويحجز مكانه فعلاً، بدل
-     position fixed اللي كان بيحتاج هامش @page محجوز ليه بإيدنا.
-     ⚠ ممنوع أي باك-تيك جوه نص الـ HTML ده: الملف كله تمبليت واحد، والباك-تيك
-     بيقفله في النص وبيكسر البناء. */
   footer {
-    padding-top: 6px; border-top: 1px solid ${LINE};
-    font-size: 8.5pt; color: ${DIM};
+    padding-top: 8px; border-top: 2px solid ${BRAND};
+    font-size: 8pt; color: ${DIM};
     display: flex; justify-content: space-between; gap: 12px;
   }
-  footer b { color: ${BRAND}; letter-spacing: .04em; }
+  footer b { color: ${BRAND}; letter-spacing: .14em; }
 
-  /* ما نقطعش قسم على صفحتين من غير داعي */
-  h2 { page-break-after: avoid; break-after: avoid; }
-  .cols, .callout, ol.recs li, .chips { page-break-inside: avoid; break-inside: avoid; }
-  /* ⚠ الجدول نفسه مسموح يتقسم، والممنوع هو قطع الصف. جدول «القراءات التقنية»
-     فيه ١٦ صف، ولو منعنا قطعه بيتنقل بالكامل للصفحة اللي بعدها ويسيب نص ورقة
-     فاضية وراه — وده كان بيحصل فعلاً. الصف ما بينقسمش، فالجدول بيفضل مقروء. */
-     ⚠ لازم تتحدد بـ .sheet: جدول الورقة الخارجي صفه الوحيد شايل المحتوى كله،
-     ولو منعنا قطع الصف فيه التقرير هيحاول يتحشر في صفحة واحدة. */
-  .sheet table { page-break-inside: auto; break-inside: auto; }
-  .sheet tr { page-break-inside: avoid; break-inside: avoid; }
-  .sheet thead { display: table-header-group; }
+  .tail { page-break-inside: avoid; break-inside: avoid; }
+  h2, .sec { page-break-after: avoid; break-after: avoid; }
+  .cols, .callout, .verdict, ol.recs li, .chips { page-break-inside: avoid; break-inside: avoid; }
+  /* ⚠ لازم تتحدد بـ .page: جدول الورقة الخارجي صفه الوحيد شايل المحتوى كله،
+     ولو منعنا قطع الصف فيه التقرير هيحاول يتحشر في صفحة واحدة. والجدول
+     الداخلي مسموح يتقسم والممنوع قطع الصف — منع قطع الجدول كان بينقل جدول
+     القراءات التقنية (١٦ صف) بالكامل للصفحة اللي بعدها ويسيب نص ورقة فاضية. */
+  table.grid { page-break-inside: auto; break-inside: auto; }
+  table.grid tr { page-break-inside: avoid; break-inside: avoid; }
+  table.grid thead { display: table-header-group; }
 </style>
 </head>
 <body>
+<div class="cover">
+  <div class="cover-logo"><img src="${INTILLAQ_LOGO_DATA_URI}" alt="intillaq"></div>
+  <div class="cover-kicker">${esc(String(d.getFullYear()))} · انطلاق</div>
+  <div class="cover-eyebrow"><i></i>تقرير فحص الموقع · قراءة آلية مباشرة<i></i></div>
+  <h1>تحليل موقع <span>${esc(shortName)}</span></h1>
+  <p class="cover-lede">
+    قراءة مباشرة من ${esc(readScope)} — المنصة، التهيئة التقنية، السرعة،
+    والحضور على المنصات — وفي آخرها التوصيات بالأولوية.
+  </p>
+  ${coverStats}
+  <p class="cover-meta">
+    ${metaBits.map(b => `<span>${b}</span>`).join('')}
+    ${input.website ? `<span dir="ltr">${esc(input.website)}</span>` : ''}
+    <span>${esc(when)}</span>
+  </p>
+</div>
 <table class="page">
 <thead><tr><td></td></tr></thead>
 <tfoot><tr><td>
@@ -803,17 +894,6 @@ function documentHtml(input: ReportPdfInput): string {
 </td></tr></tfoot>
 <tbody><tr><td>
   <div class="sheet">
-    <header class="brand">
-      <img src="${INTILLAQ_LOGO_DATA_URI}" alt="intillaq">
-      <div class="kicker">انطلاق · تقرير مبدئي</div>
-      <h1>${esc(shortName)}</h1>
-      <p class="byline">إعداد: ${esc(input.preparedBy || 'فريق انطلاق الرقمي')} · ${esc(when)}</p>
-      <div><span class="pill">تحليل ورأي وتوصيات</span></div>
-    </header>
-
-    ${metaBits.length ? `<p class="client-meta">${metaBits.map(b => `<span>${b}</span>`).join('')}</p>` : ''}
-    ${input.website ? `<p class="client-meta site" dir="ltr">${esc(input.website)}</p>` : ''}
-
     ${body}
   </div>
 </td></tr></tbody>

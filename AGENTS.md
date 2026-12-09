@@ -100,6 +100,36 @@ Dark theme, accent `#dfff03`. Reuse `src/components/ui.tsx`. Page routing = `pag
 
 Reassign leads to sales · mark money received before `confirm_payment` · compute commissions in the client · skip or auto-pass the AI review · put files in public buckets.
 
+## ⚠ Outbound WhatsApp: the account was banned on 2026-12-09. Read this before sending anything
+
+**What happened.** 30 opening messages went out from one WhatsApp Business account to 30 numbers
+that had never been contacted, in **11 minutes** — roughly one every 22 seconds. At message 30 the
+web session dropped to the QR screen, and the account was banned. 29 of the 30 had been sent.
+
+**The wording was not the problem, and varying it did not help.** Every one of the 30 greetings was
+written differently (السلام عليكم / هلا والله / مساك الله بالخير / طاب مساكم …). The ban came anyway.
+So "change the wording so we don't get banned" is a false sense of safety: what WhatsApp reacts to is
+**rate, and the share of recipients who have never written to you**, not how similar the text is.
+
+Earlier the same day, ~23 messages spread across several hours from the same account caused nothing.
+The difference was pace, not content.
+
+**Rules for any future outbound run:**
+
+1. **At most one new number every 3–4 minutes**, and **at most ~20–25 new numbers in a day** from one
+   account. 30 in 11 minutes is roughly 15× too fast.
+2. **Never send a second opener while the first is unanswered** on more than a handful of chats at
+   once. A cold account's safest pattern is a slow trickle with real replies in between.
+3. **A WhatsApp Web session that logs itself out mid-batch is a ban signal, not a glitch.** Stop.
+   Do not re-scan the QR and keep going — that confirms the pattern to WhatsApp and risks the number.
+4. **Warm the account with inbound first** where possible: replying to people who wrote to us carries
+   no risk, and an account with two-way traffic tolerates far more outbound than a one-way one.
+5. **Sending and recording are different facts.** We log `contact_attempts` as each message is sent,
+   but a ban can stop delivery while the UI still shows the message as sent. After any interrupted
+   run, re-open the chats and check the ticks before trusting `contacted_at` for those leads.
+6. If the volume is actually needed, it belongs on the **WhatsApp Business API with approved
+   templates**, not on a personal/web session. A web session is for conversations, not campaigns.
+
 ## Incoming lead data: screen out competitors before accepting it
 
 Any new batch of leads (Excel import, Google-Search scrape, a sheet Ahmed sends) gets screened for

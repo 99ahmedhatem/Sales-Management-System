@@ -552,12 +552,17 @@ function documentHtml(input: ReportPdfInput): string {
   // الهيدر عشان ما يبلعش الصفحة، والاسم الكامل بيفضل في سطر البيانات تحته.
   const shortName = input.clientName.length > 48 ? `${input.clientName.slice(0, 48)}…` : input.clientName;
 
+  // ⚠ كود العميل واسم المسؤول بيانات **داخلية**: بتتعرض لنسخة الفريق بس.
+  // النسخة اللي بتروح للعميل بتوصل لطرف تاني، و«كود: CLT-…» و«المسؤول: عهد»
+  // على غلافها بيقولوا له إنه سجل في قاعدة بيانات مبيعات — وده مش شكل التقرير
+  // اللي المفروض يستلمه.
+  const forTeam = input.audience === 'team';
   const metaBits = [
-    input.clientCode && `كود: ${esc(input.clientCode)}`,
+    forTeam && input.clientCode && `كود: ${esc(input.clientCode)}`,
     input.phone && `تليفون: ${esc(input.phone)}`,
     input.company && `الشركة: ${esc(input.company)}`,
     input.region && `الدولة: ${esc(input.region)}`,
-    input.owner && `المسؤول: ${esc(input.owner)}`,
+    forTeam && input.owner && `المسؤول: ${esc(input.owner)}`,
   ].filter(Boolean) as string[];
 
   // مصدر الأرقام: بيتغيّر بتغيّر عدد الصفحات اللي اتقريت فعلاً، فالملاحظة ما تدّعيش
@@ -754,7 +759,11 @@ function documentHtml(input: ReportPdfInput): string {
   }
   table.grid td, table.grid tbody th {
     padding: 9px 10px; border-bottom: 1px solid ${LINE}; text-align: start; vertical-align: top;
+    /* ⚠ من غير ده، رابط صفحة داخلية طويل (مسار عربي مشفّر %D9%83…) بيفرد
+       الجدول أوسع من الورقة ويقصّ آخر عمود. حصل فعلاً في تقرير برو لوت. */
+    overflow-wrap: anywhere; word-break: break-word;
   }
+  table.grid { table-layout: fixed; }
   table.two tbody th { width: 34%; font-weight: 400; color: ${MUTED}; font-size: 9pt; }
   .t-name { font-weight: 600; }
   .t-link { color: ${MUTED}; font-size: 8.5pt; word-break: break-all; }

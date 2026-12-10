@@ -206,6 +206,40 @@ repeated the same failure one level down. 095 therefore also adds `competitor_re
 `competitor_review_resolve(lead, is_competitor)` and the "محتاج مراجعة" tab in
 `AdminCompetitors.tsx`. Before adding any new queue state, add the screen that shows it.
 
+### ⚠ A page that answers is not a page that was read (migration 100, and the same bug in `analyze-lead`)
+
+A client replied that her report was wrong: it said her store had **no social accounts except
+WhatsApp**, and her site shows Instagram and TikTok. All three reports sent that morning carried
+the same claim, and all three were wrong — one of them also said `internal_links = 0` for a page
+that has **187**.
+
+Salla and Zid serve a **shell**: enough markup and words to look like a page, with the footer,
+social icons, reviews, internal links and most text assembled in the browser. The 073 guard
+(`no title and under 60 words → page_unreadable`) only catches a page that is empty; it never
+fires on a shell. The evidence was already sitting in the saved facts: `third_party_examples`
+listed **`enable-javascript.com`**, the link Salla puts in its "please enable JavaScript" notice.
+We were reading, and reporting on, that notice.
+
+Measured on live responses: the median page in the screening queue has **20 visible words** after
+`<script>` and `<style>` are stripped; one was 700 KB of markup carrying **15 words**. So "we
+fetched 200 OK" says nothing about whether anything was read.
+
+Two fixes, same idea in both places:
+- `analyze-lead` sets `facts.render_limited` when the no-JS marker is present or
+  `internal_links <= 3`, the prompt then forbids calling **anything** DOM-read missing, and
+  `reportPdf.ts` drops those tables and prints why. The old prompt line — *a missing social link
+  "is a real gap you can state with confidence"* — is gone; it was the instruction that produced
+  the sentence the client objected to.
+- `competitor_screen_tick` judged readability by **byte length** (`clen < 2000`). A JS-rendered
+  agency site is far bigger than that and scores zero signals, so it was filed `clear` and sent to
+  a rep. 100 counts **visible words** instead (under 40, or the no-JS marker → `review`) and
+  re-queues the 284 keyword-shortlisted leads that had been cleared on zero signals.
+
+**The rule: absence of evidence is not evidence of absence.** Never write "the client doesn't have
+X" from a reading that may not have seen X — write "not visible in our reading", or say nothing.
+The client is looking at their own site while they read the report; one wrong "missing" burns the
+whole document and the person who sent it.
+
 ### ⚠ A new sheet is screened only if it reaches the front of the queue (migration 099)
 
 The import trigger and the cron were both running, and a newly imported sheet would still have

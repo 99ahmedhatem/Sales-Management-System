@@ -160,6 +160,7 @@ function platformsTable(facts: Record<string, unknown> | null): string {
 function technicalTable(facts: Record<string, unknown> | null): string {
   if (!facts) return '';
   if (facts.site_reachable === false || facts.page_unreadable === true) return '';
+  if (facts?.render_limited === true) return '';
   const seo = (facts.seo ?? {}) as Record<string, unknown>;
   const domain = (facts.domain ?? {}) as Record<string, unknown>;
   const meta = (facts.meta ?? {}) as Record<string, unknown>;
@@ -224,6 +225,25 @@ function unreadableNotice(facts: Record<string, unknown> | null): string {
     <b>القراءات التقنية مش متاحة لهذا العميل.</b> ${esc(note)}
     ${domain.page ? `<div class="warn-url" dir="ltr">${esc(domain.page)}</div>` : ''}
     <div class="warn-tail">يعني ماينفعش نقول إن الموقع ناقصه الحاجات دي — إحنا اللي ماقدرناش نقراها. افتح الرابط بنفسك قبل المكالمة.</div>
+  </div>`;
+}
+
+/**
+ * ⚠ أخطر من الصفحة اللي مااتقريتش: الصفحة اللي اتقريت **ناقصة**. سلة وزد بيرجّعوا قشرة
+ * فيها عنوان وكلام، والفوتر والسوشيال والتقييمات والروابط الداخلية بتتركّب في المتصفح.
+ * ساعتها الجداول دي بتطلع أصفار وبتتقري كـ«غياب» عند العميل وهو فاتح موقعه وشايفهم.
+ * حصل فعليًا في تلات تقارير اتبعتت (ديسمبر ٢٠٢٦) وعميلة ردّت تقول إن التقرير غلط.
+ * القاعدة: غياب الدليل مش دليل الغياب — نقول مش قرينا، مش «مش موجود».
+ */
+function renderLimitedNotice(facts: Record<string, unknown> | null): string {
+  if (!facts || facts.render_limited !== true) return '';
+  if (facts.site_reachable === false || facts.page_unreadable === true) return '';
+  const why = String(facts.render_limited_why ?? 'الصفحة بتتبني في المتصفح بالجافاسكربت.');
+  const domain = (facts.domain ?? {}) as Record<string, unknown>;
+  return `<div class="warn">
+    <b>قرينا نسخة ناقصة من الصفحة، فشلنا القراءات اللي بتعتمد على محتواها.</b> ${esc(why)}
+    ${domain.page ? `<div class="warn-url" dir="ltr">${esc(domain.page)}</div>` : ''}
+    <div class="warn-tail">حسابات السوشيال وآراء العملاء والمدونة والروابط الداخلية والصور ونصوصها البديلة — كل دي ماينفعش نحكم عليها من هنا. أرقام السرعة تحت مقيسة من السيرفر وسليمة.</div>
   </div>`;
 }
 
@@ -329,6 +349,7 @@ function speedChart(facts: Record<string, unknown> | null): string {
  */
 function imagesChart(facts: Record<string, unknown> | null): string {
   if (facts?.site_reachable === false || facts?.page_unreadable === true) return '';
+  if (facts?.render_limited === true) return '';
   const sp = (facts?.speed ?? null) as Record<string, unknown> | null;
   const total = typeof sp?.images_total === 'number' ? sp.images_total : 0;
   if (!total) return '';
@@ -449,6 +470,7 @@ function siteChecksTable(facts: Record<string, unknown> | null): string {
 /** إشارات الثقة: اللي بيحوّل الزائر لعميل، واللي غيابه بيتسمّى بالاسم. */
 function trustTable(facts: Record<string, unknown> | null): string {
   if (facts?.site_reachable === false || facts?.page_unreadable === true) return '';
+  if (facts?.render_limited === true) return '';
   const trust = (facts?.trust ?? null) as Record<string, boolean> | null;
   if (!trust) return '';
   const labels: [string, string][] = [
@@ -598,6 +620,7 @@ function documentHtml(input: ReportPdfInput): string {
   const body = hasSections
     ? `
       ${unreadableNotice(input.facts)}
+      ${renderLimitedNotice(input.facts)}
 
       ${r?.summary ? section(1, 'SUMMARY', 'الملخّص التنفيذي', `<div class="callout">${inline(r.summary)}</div>`, 'التنفيذي') : ''}
 
@@ -633,6 +656,7 @@ function documentHtml(input: ReportPdfInput): string {
     `
     : `
       ${unreadableNotice(input.facts)}
+      ${renderLimitedNotice(input.facts)}
       ${section(1, 'PRESENCE', 'الحضور على المنصات', platformsTable(input.facts), 'المنصات')}
       ${section(2, 'TECHNICAL', 'القراءات التقنية',
         technicalTable(input.facts) + trustTable(input.facts)

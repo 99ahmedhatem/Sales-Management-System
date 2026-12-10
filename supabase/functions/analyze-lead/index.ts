@@ -812,11 +812,40 @@ Deno.serve(async (req) => {
     // يطلع مظبوط لو الشكل متوقّف على إن الموديل يكتب العناوين بنفس الطريقة كل مرة.
     // اللي بيتبعت للموديل أصغر من اللي بيتحفظ: بايتات الصفحة وأنواع الـ Schema والأسعار
     // ما بتضيفش حاجة للتحليل، والتليفون والإيميل مالهمش لازمة أصلاً — والبرومبت الأقصر أسرع.
+    // ⚠ المنع بالبرومبت وحده **ماشتغلش**. اتقاس على برو لوت: البرومبت كان بيقول
+    // حرفيًا «ممنوع تتكلم عن الصور» والموديل كتب «وجود ٥ صور بدون نص بديل» وٰ«٧ ملفات
+    // تنسيق تحجب العرض». طالما الرقم قدامه هيستخدمه عاجلًا أو آجلًا.
+    // فالحل مش إننا نطلب منه يسكت — الحل إننا **مانديهوش الأرقام**.
+    // مكسب جانبي: البرومبت بيبقى أقصر، يعني أسرع وأرخص.
+    const limited = facts.render_limited === true
+    const pick = (o: unknown, keys: string[]) => {
+      const src = (o ?? {}) as Record<string, unknown>
+      const out: Record<string, unknown> = {}
+      for (const k of keys) if (src[k] !== undefined) out[k] = src[k]
+      return out
+    }
+    // اللي بيفضل موثوق مع القشرة: اللي جاي من هيدرز الرد أو من <head>،
+    // مش اللي متعدود من جسم الصفحة.
+    const safeSeo = ['title_length', 'description_length', 'has_description', 'has_schema',
+      'has_open_graph', 'has_twitter_card', 'has_canonical', 'has_hreflang', 'has_viewport',
+      'has_favicon', 'blocks_indexing', 'has_robots_txt', 'has_sitemap_xml', 'sitemap_note']
+    const safeSpeed = ['ttfb_ms', 'total_ms', 'page_kb', 'compressed', 'compression', 'server']
+
     const promptFacts = {
       ...facts,
       html_bytes: undefined,
       client: { ...(facts.client as Record<string, unknown>), phone: undefined, email: undefined },
-      seo: { ...(facts.seo as Record<string, unknown>), schema_types: undefined },
+      seo: limited
+        ? pick(facts.seo, safeSeo)
+        : { ...(facts.seo as Record<string, unknown>), schema_types: undefined },
+      // مع القشرة دي كلها متعدودة من جسم الصفحة، فمابتتبعتش خالص.
+      speed: limited ? pick(facts.speed, safeSpeed) : facts.speed,
+      trust: limited ? undefined : facts.trust,
+      social: limited ? undefined : facts.social,
+      social_count: limited ? undefined : facts.social_count,
+      pages: limited
+        ? (facts.pages as Record<string, unknown>[] ?? []).map(p => pick(p, ['url', 'status']))
+        : facts.pages,
       meta: {
         ...(facts.meta as Record<string, unknown>),
         prices: undefined,

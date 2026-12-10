@@ -5,9 +5,11 @@
 
 $ErrorActionPreference = 'Stop'
 $ProjectRef = 'zchhqqsagrqyexzpfrms'
-$Functions  = @('admin-create-user', 'review-contract', 'check-websites', 'send-notifications')
+$Functions  = @('admin-create-user', 'review-contract', 'check-websites', 'send-notifications', 'analyze-lead')
 # الدوال دي بتتنادى من الجدولة بـ x-cron-secret (من غير JWT)، والتحقق جوه الدالة نفسها
-$NoVerifyJwt = @('check-websites', 'send-notifications')
+# و analyze-lead بتتنادى من المتصفح وبتتحقق بنفسها (claim_lead_report بتوكن المستخدم)،
+# ولازم تفضل كده: لو البوابة هي اللي بتتحقق، الـ preflight بيترفض والزرار بيموت.
+$NoVerifyJwt = @('check-websites', 'send-notifications', 'analyze-lead')
 
 function Run($cmd) {
     Write-Host "`n> $cmd" -ForegroundColor Cyan

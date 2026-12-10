@@ -240,6 +240,20 @@ X" from a reading that may not have seen X — write "not visible in our reading
 The client is looking at their own site while they read the report; one wrong "missing" burns the
 whole document and the person who sent it.
 
+**And a prompt ban does not hold — take the numbers away instead.** The first fix told the model,
+in bold, not to mention social accounts, reviews, internal links or images when `render_limited`
+is set. Re-tested on Pro Loot: the report still said "5 images without alt text" and "7
+render-blocking stylesheets". A number that is in the prompt gets used sooner or later, however
+the instruction is worded. So `promptFacts` now *removes* those fields when the flag is set —
+`seo` keeps only what came from the response headers and `<head>`, `speed` keeps ttfb, size,
+compression and server, `trust`/`social` are dropped, and each inner page is reduced to its url
+and status. The prompt went from ~8 KB to 4.7 KB, so the call is also cheaper and faster.
+
+How it was verified, and how to verify the next change like it: generate the report from the
+system for a store whose truth is known, then read the same page in a real browser (scroll to the
+footer — Pro Loot's social links only attach after scrolling) and compare field by field. Three
+rounds were needed; `tsc` and a clean build caught none of it.
+
 ### ⚠ A new sheet is screened only if it reaches the front of the queue (migration 099)
 
 The import trigger and the cron were both running, and a newly imported sheet would still have

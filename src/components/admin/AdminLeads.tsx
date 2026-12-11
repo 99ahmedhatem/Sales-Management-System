@@ -11,7 +11,7 @@ import { useMyContacts } from '../../hooks/useMyContacts';
 import { CONTACT_FILTER_OPTIONS, ContactedToggle } from '../shared/Contacted';
 import { usePersistentState } from '../../hooks/usePersistentState';
 import { EditablePhoneCell, LeadEmail, WebsiteStatusToggle } from '../shared/LeadRowControls';
-import { SOCIAL_FILTER_OPTIONS, SocialCell, SocialEditModal, applySocialFilter, socialMapOf } from '../shared/LeadSocial';
+import { SOCIAL_FILTER_OPTIONS, SOCIAL_PRIORITY, SocialCell, SocialEditModal, applySocialFilter, socialMapOf } from '../shared/LeadSocial';
 import { exportRowsToExcel } from '../shared/exportExcel';
 import { SelectFirstN, fetchAllPages, fetchLeadsByIds } from '../shared/LeadSelection';
 import DistributeLeadsModal, { QUALITY_FILTER_OPTIONS, REGION_OPTIONS } from '../shared/DistributeLeadsModal';
@@ -250,12 +250,18 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
     const skipped: SkippedRow[] = rejected.map(r => ({ line: r.line, reason: r.reason, ...r.values }));
     const seenWebsites = new Set<string>();
     const seenPhones = new Set<string>();
+    const seenSocial = new Set<string>();
     const rows = built.filter(row => {
       const websiteKey = normalizeWebsite(row.website || '');
       row.websiteKey = websiteKey;
       const phoneKey = (row.phone || '').replace(/\D/g, '').slice(-9);
+      // 104: العميل اللي ملوش رقم ولا موقع، حسابه هو مفتاحه — فالتكرار جوة الشيت
+      // لازم يتمسك بيه هنا بردو، وإلا الصفين يروحوا للسيرفر وواحد يترفض من غير سبب واضح
+      const socialKey = SOCIAL_PRIORITY.map(k => row.social?.[k]).find(Boolean) ?? '';
       if (websiteKey && seenWebsites.has(websiteKey)) { skipped.push(skippedRow(row, 'Same website twice in the file')); return false; }
       if (phoneKey.length >= 7 && seenPhones.has(phoneKey)) { skipped.push(skippedRow(row, 'Same phone twice in the file')); return false; }
+      if (socialKey && seenSocial.has(socialKey)) { skipped.push(skippedRow(row, 'Same social account twice in the file')); return false; }
+      if (socialKey) seenSocial.add(socialKey);
       if (websiteKey) seenWebsites.add(websiteKey);
       if (phoneKey.length >= 7) seenPhones.add(phoneKey);
       return true;

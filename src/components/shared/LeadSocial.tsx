@@ -25,6 +25,12 @@ export const SOCIAL_PLATFORMS = [
 export type SocialKey = (typeof SOCIAL_PLATFORMS)[number]['key'];
 export type SocialMap = Partial<Record<SocialKey, string>>;
 
+/**
+ * ترتيب المنصات لاختيار الحساب الأساسي — **نفس ترتيب `social_primary` في الداتابيز** (104).
+ * لو اتغيّر هنا لازم يتغيّر هناك، وإلا الشاشة هتمنع تكرار السيرفر مابيمنعوش والعكس.
+ */
+export const SOCIAL_PRIORITY = ['instagram', 'tiktok', 'snapchat', 'twitter'] as const;
+
 /** الأعمدة اللي أي select على leads لازم ياخدها عشان الخانة والفلتر يشتغلوا. */
 export const SOCIAL_COLUMNS = 'social, social_count';
 

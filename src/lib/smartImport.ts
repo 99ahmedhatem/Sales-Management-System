@@ -142,6 +142,24 @@ const PHONE_SPLIT = /\s*(?:[,;/|،\n]|\s{2,}|\bor\b|او|أو)\s*/;
 // وموقع حقيقي بيترفض، و`wa.me` بتطابق جوة iowa.me.
 export const SOCIAL_HOST = /(?:^|[./])(?:instagram|snapchat|tiktok|twitter|x|facebook|linkedin|youtube|wa|whatsapp)\.(?:com|me)\b/i;
 
+/**
+ * المنصة والمعرف من رابط سوشيال.
+ * ⚠ ده للتوجيه والعرض بس — الرابط اللي بيتخزن بيتطبّع في الداتابيز
+ * (`social_url`)، فمفيش نسختين من التطبيع ممكن يختلفوا.
+ */
+export function socialFromUrl(raw: string): { platform: string; handle: string } | null {
+  const m = String(raw ?? '').trim().match(
+    /^(?:https?:\/\/)?(?:www\.)?(instagram|tiktok|snapchat|twitter|x|facebook|linkedin|youtube)\.com\/(?:@|add\/|u\/|c\/|channel\/|company\/|in\/)?([A-Za-z0-9._-]{2,40})/i,
+  );
+  if (!m) return null;
+  const host = m[1].toLowerCase();
+  const platform = host === 'x' ? 'twitter' : host;
+  const handle = m[2];
+  // مسارات ماهيش حساب (زرار مشاركة، صفحة من صفحات المنصة)
+  if (/^(sharer|share|intent|dialog|plugins|tr|explore|reel|reels|stories|p|watch|results|hashtag)$/i.test(handle)) return null;
+  return { platform, handle };
+}
+
 export const SNIFF = {
   phone: (v: string) => {
     const first = v.split(PHONE_SPLIT).find(Boolean) ?? '';
@@ -314,7 +332,14 @@ export function detectColumns(headers: string[], sampleRows: string[][]): Column
     const c = mapping[f];
     if (c === undefined) continue;
     const filled = rows.filter(r => r[c]).length;
-    if (filled >= 3 && hitRate(rows, c, SNIFF[f]) < 0.2) { delete mapping[f]; used.delete(c); }
+    // ⚠ عمود اسمه «الموقع» وجوّاه روابط سوشيال مايتشالش. SNIFF.website
+    // بترفض روابط السوشيال (عشان ماتتخزنش كموقع العميل)، فالعمود كان
+    // هيتشال والحسابات تضيع كلها — وده اللي كان هيحصل في شيت «بائعين سوشيال»
+    // (٢٥٠ صف كلهم روابط تيك توك وإنستقرام جوة عمود اسمه «الموقع»).
+    const keep = f === 'website'
+      ? (v: string) => SNIFF.website(v) || socialFromUrl(v) !== null
+      : SNIFF[f];
+    if (filled >= 3 && hitRate(rows, c, keep) < 0.2) { delete mapping[f]; used.delete(c); }
   }
 
   // Stage 3 — content
@@ -477,16 +502,41 @@ export function buildImportRows(
     if (!row.some(Boolean)) return; // blank line
     const { phone, extra } = splitPhones(get(row, 'phone'));
     const email = get(row, 'email');
+    const sheetName = get(row, 'name') || get(row, 'company');
+
+    // الأعمدة المسمّاة باسم المنصة
+    const social: Record<string, string> = Object.fromEntries(
+      SOCIAL_IMPORT_FIELDS.map(f => [f, get(row, f)]).filter(([, v]) => v),
+    );
+
+    // ⚠ عمود «الموقع» ممكن يكون جوّاه حساب سوشيال مش موقع. حصل فعلًا في شيت
+    // «بائعين سوشيال من غير متجر»: ٢٥٠ صف كلهم روابط تيك توك وإنستقرام جوة عمود
+    // اسمه «الموقع». لو اتخزن كموقع، تقرير السستم هيحلل موقع تيك توك نفسه.
+    const rawSite = get(row, 'website');
+    const siteAsSocial = rawSite ? socialFromUrl(rawSite) : null;
+    if (siteAsSocial && !social[siteAsSocial.platform]) {
+      social[siteAsSocial.platform] = rawSite;
+    }
+    const website = siteAsSocial ? '' : rawSite;
+
+    // العميل اللي ملوش موقع: المعرف أوضح من نص البايو في القايمة
+    // (متوسط البايو ٤٣ حرف زي «دجاج مندي بـ٣٩ ريال في بريدة - طلب واتساب»).
+    // البايو مابيضيعش — بينزل الملاحظات.
+    const handle = siteAsSocial?.handle;
+    const name = handle ? `@${handle}` : sheetName;
+    const sheetNotes = get(row, 'notes');
     const notes = [
-      get(row, 'notes'),
+      sheetNotes,
+      // لو البايو موجود في الملاحظات أصلاً مابنكررهوش
+      handle && sheetName && !sheetNotes.includes(sheetName) ? sheetName : '',
       extra.length ? `Other phones: ${extra.join(', ')}` : '',
       email ? `Email: ${email}` : '',
     ].filter(Boolean).join(' · ');
-    const name = get(row, 'name') || get(row, 'company');
+
     const out: ImportLeadRow = {
       line,
       customerNumber: parseCustomerNumber(get(row, 'customerNumber')),
-      website: get(row, 'website'),
+      website,
       quantity: parseQuantity(get(row, 'quantity')),
       name,
       phone,
@@ -494,9 +544,7 @@ export function buildImportRows(
       region: normalizeCountry(get(row, 'region')),
       source: get(row, 'source') || 'Excel Import',
       notes,
-      social: Object.fromEntries(
-        SOCIAL_IMPORT_FIELDS.map(f => [f, get(row, f)]).filter(([, v]) => v),
-      ),
+      social,
     };
     if (!name) {
       rejected.push({ line, reason: 'No name', values: rowValues(out) });

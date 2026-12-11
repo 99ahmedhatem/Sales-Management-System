@@ -114,7 +114,7 @@ const LATIN_DIGITS = 'ar-EG-u-nu-latn';
 /* ───────────────────────── الجداول: أرقام مقروءة من الموقع ───────────────────────── */
 
 const SOCIAL_LABELS: [string, string][] = [
-  ['instagram', 'إنستجرام'],
+  ['instagram', 'إنستقرام'],
   ['tiktok', 'تيك توك'],
   ['snapchat', 'سناب شات'],
   ['twitter', 'X (تويتر)'],
@@ -129,24 +129,44 @@ function platformsTable(facts: Record<string, unknown> | null): string {
   if (!facts) return '';
   const social = (facts.social ?? {}) as Record<string, string>;
 
-  // مفيش ولا لينك؟ تمن صفوف «مش موجود» مش معلومة زيادة، دي حشو. سطر واحد يكفي.
+  // ⚠ أخطر صف في التقرير كله. الصفحة اللي تنبني بالجافاسكربت ما نشوف فوترها، فالجدول
+  // كان يطبع «مو موجود» سبع مرات تحت تنبيه مكتوب فيه «ما ينفع نحكم على السوشيال» —
+  // ورقة تناقض نفسها، والعميل فاتح متجره وشايف حساباته. هذا بالضبط اللي صار مع
+  // ثلاث تقارير اتبعتت (ديسمبر ٢٠٢٦). لما القراءة ناقصة: ما نعرض إلا اللي شفناه فعلاً.
+  if (facts.render_limited === true) {
+    const seen = SOCIAL_LABELS.filter(([k]) => social[k]);
+    if (!seen.length) return '';
+    const rows = seen.map(([key, label]) => `<tr>
+      <td class="t-name">${esc(label)}</td>
+      <td class="ok">مذكور في الموقع</td>
+      <td dir="ltr" class="t-link">${esc(social[key])}</td>
+    </tr>`).join('');
+    return `
+      <table class="grid">
+        <thead><tr><th>المنصة</th><th>الحالة</th><th>الرابط</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+      <p class="after-table">هذي الحسابات اللي ظهرت لنا في الصفحة. صفحة المتجر تنبني بالجافاسكربت، فممكن يكون عندكم حسابات ثانية ما وصلتها قراءتنا — ما نعدّها ناقصة.</p>`;
+  }
+
+  // ما فيه ولا رابط؟ ثمان صفوف «مو موجود» مو معلومة زيادة، هذي حشو. سطر واحد يكفي.
   if (!Object.keys(social).length) {
-    return `<p class="after-table">مفيش ولا لينك لحساب سوشيال في الصفحة اللي اتقريت — لا إنستجرام ولا تيك توك ولا سناب ولا فيسبوك ولا X ولا لينكدإن ولا يوتيوب ولا واتساب. دي أوضح فجوة ظاهرة من برّه.</p>`;
+    return `<p class="after-table">ما فيه ولا رابط لحساب سوشيال في الصفحة اللي انقرت — لا إنستقرام ولا تيك توك ولا سناب ولا فيسبوك ولا X ولا لينكدإن ولا يوتيوب ولا واتساب. هذي أوضح فجوة تبيّن من برّا.</p>`;
   }
 
   const rows = SOCIAL_LABELS.map(([key, label]) => {
     const link = social[key];
     return `<tr>
       <td class="t-name">${esc(label)}</td>
-      <td class="${link ? 'ok' : 'bad'}">${link ? 'مذكور في الموقع' : 'مش موجود'}</td>
+      <td class="${link ? 'ok' : 'bad'}">${link ? 'مذكور في الموقع' : 'مو موجود'}</td>
       <td dir="ltr" class="t-link">${link ? esc(link) : '—'}</td>
     </tr>`;
   }).join('');
 
   const found = Object.keys(social).length;
   const note = found
-    ? `الموقع بيشاور على <strong>${found}</strong> ${found === 1 ? 'منصة' : 'منصات'} من ${SOCIAL_LABELS.length}. وجود اللينك معناه إن الحساب مذكور — مش إنه نشط؛ ده بيتأكد في المكالمة.`
-    : 'مفيش ولا لينك لحساب سوشيال في الصفحة الرئيسية — ده أوضح فجوة ظاهرة من برّه.';
+    ? `الموقع يشاور على <strong>${found}</strong> ${found === 1 ? 'منصة' : 'منصات'} من ${SOCIAL_LABELS.length}. وجود الرابط معناه إن الحساب مذكور في الموقع — مو إنه نشط.`
+    : 'ما فيه ولا رابط لحساب سوشيال في الصفحة الرئيسية — هذي أوضح فجوة تبيّن من برّا.';
 
   return `
     <table class="grid">
@@ -167,16 +187,16 @@ function technicalTable(facts: Record<string, unknown> | null): string {
   const tags = (facts.marketing_tags ?? []) as string[];
   const num = (v: unknown) => (typeof v === 'number' ? v.toLocaleString(LATIN_DIGITS) : null);
 
-  const yes = (v: unknown, good = 'موجود', bad = 'مش موجود') =>
+  const yes = (v: unknown, good = 'موجود', bad = 'مو موجود') =>
     `<span class="${v ? 'ok' : 'bad'}">${v ? good : bad}</span>`;
 
   const rows: [string, string][] = [
-    ['المنصة اللي الموقع متبني عليها', esc(facts.platform ?? 'غير معروف')],
-    ['عمر الدومين', domain.age_years != null ? `${num(domain.age_years)} سنة` : 'مافيش بيانات'],
+    ['المنصة اللي الموقع مبني عليها', esc(facts.platform ?? 'غير معروف')],
+    ['عمر الدومين', domain.age_years != null ? `${num(domain.age_years)} سنة` : 'ما فيه بيانات'],
     ['زمن تحميل الصفحة', facts.load_ms != null ? `${num(facts.load_ms)} مللي ثانية` : '—'],
     ['عدد الكلمات في الصفحة', num(seo.words_on_page) ?? '—'],
     [
-      'صور من غير نص بديل (alt)',
+      'صور بدون نص بديل (alt)',
       seo.images_total != null
         ? `${num(seo.images_without_alt)} من ${num(seo.images_total)}`
         : '—',
@@ -185,22 +205,22 @@ function technicalTable(facts: Record<string, unknown> | null): string {
       'وصف الصفحة (meta description)',
       seo.has_description
         ? `${num(seo.description_length)} حرف`
-        : '<span class="bad">مش موجود</span>',
+        : '<span class="bad">مو موجود</span>',
     ],
-    ['عنوان الصفحة (title)', seo.title_length ? `${num(seo.title_length)} حرف` : '<span class="bad">مش موجود</span>'],
+    ['عنوان الصفحة (title)', seo.title_length ? `${num(seo.title_length)} حرف` : '<span class="bad">مو موجود</span>'],
     ['عناوين H1', seo.h1_count != null ? `${num(seo.h1_count)}` : '—'],
     ['بيانات منظّمة (Schema)', yes(seo.has_schema)],
     ['Open Graph (شكل اللينك لما يتشارك)', yes(seo.has_open_graph)],
-    ['جاهز للموبايل (viewport)', yes(seo.has_viewport, 'نعم', 'لأ')],
+    ['جاهز للموبايل (viewport)', yes(seo.has_viewport, 'نعم', 'لا')],
     ['روابط داخلية / خارجية', `${num(seo.internal_links) ?? '—'} / ${num(seo.external_links) ?? '—'}`],
     [
       'يمنع الفهرسة (noindex)',
-      seo.blocks_indexing ? '<span class="bad">نعم — جوجل مش بيفهرس الصفحة</span>' : '<span class="ok">لأ</span>',
+      seo.blocks_indexing ? '<span class="bad">نعم — جوجل ما يفهرس الصفحة</span>' : '<span class="ok">لا</span>',
     ],
     ['robots.txt', yes(seo.has_robots_txt)],
     ['sitemap.xml', yes(seo.has_sitemap_xml)],
-    ['بكسلز تتبع / إعلانات', tags.length ? esc(tags.join(' · ')) : '<span class="bad">مفيش</span>'],
-    ['سلة شراء ظاهرة', yes(meta.hasCart, 'ظاهرة', 'مش ظاهرة')],
+    ['بكسلز تتبع / إعلانات', tags.length ? esc(tags.join(' · ')) : '<span class="bad">ما فيه</span>'],
+    ['سلة شراء ظاهرة', yes(meta.hasCart, 'ظاهرة', 'مو ظاهرة')],
   ];
 
   return `<table class="grid two">
@@ -215,16 +235,21 @@ function technicalTable(facts: Record<string, unknown> | null): string {
  * تقرير بيقول لعميل إن موقعه من غير عنوان وهو عنده عنوان بيحرق السيلز قدامه، وده
  * بالظبط اللي حصل أول مرة: الرابط كان لمتجر سلة بمسار، وإحنا كنا بنقرا جذر الدومين.
  */
-function unreadableNotice(facts: Record<string, unknown> | null): string {
+function unreadableNotice(facts: Record<string, unknown> | null, forTeam = false): string {
   if (!facts) return '';
   const unreadable = facts.site_reachable === false || facts.page_unreadable === true;
   if (!unreadable) return '';
-  const note = String(facts.site_note ?? 'الصفحة مااتقريتش من عندنا.');
+  const note = String(facts.site_note ?? 'الصفحة ما انقرت من عندنا.');
   const domain = (facts.domain ?? {}) as Record<string, unknown>;
+  // ⚠ السطر الأخير يختلف حسب اللي ماسك الورقة. «افتح الرابط بنفسك قبل المكالمة»
+  // كانت تتطبع في نسخة العميل كمان — تعليمات مندوب داخل مستند رايح لصاحب المتجر.
+  const tail = forTeam
+    ? 'يعني ما ينفع نقول إن الموقع ناقصه الأشياء هذي — إحنا اللي ما قدرنا نقراها. افتح الرابط بنفسك قبل المكالمة.'
+    : 'يعني ما ينفع نحكم على الأشياء هذي من قراءتنا — القراءة هي اللي ما وصلت، مو الموقع.';
   return `<div class="warn">
-    <b>القراءات التقنية مش متاحة لهذا العميل.</b> ${esc(note)}
+    <b>القراءات التقنية مو متاحة لهذا الموقع.</b> ${esc(note)}
     ${domain.page ? `<div class="warn-url" dir="ltr">${esc(domain.page)}</div>` : ''}
-    <div class="warn-tail">يعني ماينفعش نقول إن الموقع ناقصه الحاجات دي — إحنا اللي ماقدرناش نقراها. افتح الرابط بنفسك قبل المكالمة.</div>
+    <div class="warn-tail">${tail}</div>
   </div>`;
 }
 
@@ -238,12 +263,12 @@ function unreadableNotice(facts: Record<string, unknown> | null): string {
 function renderLimitedNotice(facts: Record<string, unknown> | null): string {
   if (!facts || facts.render_limited !== true) return '';
   if (facts.site_reachable === false || facts.page_unreadable === true) return '';
-  const why = String(facts.render_limited_why ?? 'الصفحة بتتبني في المتصفح بالجافاسكربت.');
+  const why = String(facts.render_limited_why ?? 'الصفحة تنبني في المتصفح بالجافاسكربت.');
   const domain = (facts.domain ?? {}) as Record<string, unknown>;
   return `<div class="warn">
-    <b>قرينا نسخة ناقصة من الصفحة، فشلنا القراءات اللي بتعتمد على محتواها.</b> ${esc(why)}
+    <b>قرينا نسخة ناقصة من الصفحة، فشلنا القراءات اللي تعتمد على محتواها.</b> ${esc(why)}
     ${domain.page ? `<div class="warn-url" dir="ltr">${esc(domain.page)}</div>` : ''}
-    <div class="warn-tail">حسابات السوشيال وآراء العملاء والمدونة والروابط الداخلية والصور ونصوصها البديلة — كل دي ماينفعش نحكم عليها من هنا. أرقام السرعة تحت مقيسة من السيرفر وسليمة.</div>
+    <div class="warn-tail">حسابات السوشيال وآراء العملاء والمدونة والروابط الداخلية والصور ونصوصها البديلة — كلها ما ينفع نحكم عليها من هنا. أرقام السرعة تحت مقيسة من السيرفر وسليمة.</div>
   </div>`;
 }
 
@@ -261,15 +286,20 @@ function speedTable(facts: Record<string, unknown> | null): string {
   // بقت في الرسم البياني فوق. تكرارها هنا مرة تانية بيطوّل التقرير من غير ما يضيف
   // معلومة، والورقة اللي كلها جدول مكرر بتخلّي العميل يقلب من غير ما يقرا.
   // الجدول ده بقى للتفاصيل اللي مش في الرسم بس.
+  // ⚠ الضغط والسيرفر مقروءين من هيدرز الرد، فهما صحيحين دايمًا. الباقي (السكربتات،
+  // النطاقات الخارجية، ملفات الخطوط) معدود من وسوم الصفحة — ومع القشرة الوسوم ناقصة،
+  // فالأرقام هذي تطلع أقل من الحقيقة وتتقرا كأنها حكم على المتجر. تنشال.
   const rows: [string, string][] = [
-    ['الضغط (gzip/brotli)', judge(Boolean(sp.compressed), sp.compressed ? String(sp.compression) : 'مش مفعّل')],
-    ['إجمالي السكربتات', num(sp.scripts_total)],
-    [
-      'نطاقات خارجية بتتحمّل مع الصفحة',
-      judge((sp.third_party_hosts as number ?? 0) <= 8, num(sp.third_party_hosts)),
-    ],
-    ['ملفات خطوط', num(sp.font_files)],
+    ['الضغط (gzip/brotli)', judge(Boolean(sp.compressed), sp.compressed ? String(sp.compression) : 'مو مفعّل')],
   ];
+  if (facts?.render_limited !== true) {
+    rows.push(['إجمالي السكربتات', num(sp.scripts_total)]);
+    rows.push([
+      'نطاقات خارجية تتحمّل مع الصفحة',
+      judge((sp.third_party_hosts as number ?? 0) <= 8, num(sp.third_party_hosts)),
+    ]);
+    rows.push(['ملفات خطوط', num(sp.font_files)]);
+  }
   // سطر «—» مش معلومة، فالسيرفر بيتكتب بس لما يكون معروف فعلاً
   if (sp.server) rows.push(['السيرفر', esc(sp.server)]);
 
@@ -305,12 +335,14 @@ function speedChart(facts: Record<string, unknown> | null): string {
     { label: 'زمن أول بايت (سرعة السيرفر)', value: n(sp.ttfb_ms), limit: 800, unit: 'مللي ثانية' },
     { label: 'زمن تحميل الصفحة كاملة', value: n(sp.total_ms), limit: 2500, unit: 'مللي ثانية' },
     { label: 'حجم صفحة HTML', value: n(sp.page_kb), limit: 150, unit: 'كيلوبايت' },
-    {
-      label: 'موارد بتوقف رسم الصفحة',
+    // ⚠ معدود من وسوم <script> و<link> في الصفحة. مع القشرة الوسوم ناقصة، فالبار
+    // يرسم رقمًا أقل من الحقيقة وبلون حكم — بار كذّاب أسوأ من بار ناقص.
+    ...(facts?.render_limited === true ? [] : [{
+      label: 'موارد توقف رسم الصفحة',
       value: n((n(sp.scripts_blocking_render) ?? 0) + (n(sp.stylesheets_blocking_render) ?? 0)),
       limit: 3,
       unit: 'ملف',
-    },
+    }]),
   ].filter(b => b.value != null);
 
   if (!bars.length) return '';
@@ -336,7 +368,7 @@ function speedChart(facts: Record<string, unknown> | null): string {
   }).join('');
 
   return `<div class="speedchart">
-    <div class="sb-head">كل بار بيتقاس بالنسبة للحد الموصى به — الخط المتقطّع في النص هو الحد</div>
+    <div class="sb-head">كل بار يتقاس بالنسبة للحد الموصى به — الخط المتقطّع في النص هو الحد</div>
     ${rows}
     <div class="sb-scale"><span>0</span><span class="sb-scale-mid">الحد الموصى به</span><span>ضعف الحد</span></div>
   </div>`;
@@ -376,7 +408,7 @@ function imagesChart(facts: Record<string, unknown> | null): string {
   }).join('');
 
   return `<div class="speedchart">
-    <div class="sb-head">الصور في الصفحة: إجمالي <b>${total.toLocaleString(LATIN_DIGITS)}</b> صورة — والنسبة دي من إجماليهم</div>
+    <div class="sb-head">الصور في الصفحة: إجمالي <b>${total.toLocaleString(LATIN_DIGITS)}</b> صورة — والنسبة هذي من إجماليهم</div>
     ${rows}
   </div>`;
 }
@@ -387,6 +419,9 @@ function imagesChart(facts: Record<string, unknown> | null): string {
  */
 function pagesTable(facts: Record<string, unknown> | null): string {
   const pages = (facts?.pages ?? null) as Record<string, unknown>[] | null;
+  // ⚠ مع القشرة، أعمدة المحتوى لكل صفحة داخلية مقروءة من قشرتها هي كمان —
+  // نفس غلط الصفحة الرئيسية مكرر على مستوى تحت. اللي ينفع هو إن الصفحة ردت ولا لا.
+  if (facts?.render_limited === true) return '';
   if (!pages?.length) return '';
   const num = (v: unknown) => (typeof v === 'number' ? v.toLocaleString(LATIN_DIGITS) : '—');
   const mark = (ok: boolean, text: string) => `<span class="${ok ? 'ok' : 'bad'}">${text}</span>`;
@@ -399,14 +434,14 @@ function pagesTable(facts: Record<string, unknown> | null): string {
     if (dead) {
       return `<tr>
         <td class="t-name" dir="ltr">${esc(path)}</td>
-        <td colspan="4" class="bad">الصفحة مافتحتش من عندنا${p.status ? ` (${num(p.status)})` : ''}</td>
+        <td colspan="4" class="bad">الصفحة ما فتحت من عندنا${p.status ? ` (${num(p.status)})` : ''}</td>
       </tr>`;
     }
     const imgs = p.images_total as number ?? 0;
     return `<tr>
       <td class="t-name" dir="ltr">${esc(path)}</td>
-      <td>${p.title_length ? mark(true, `${num(p.title_length)} حرف`) : mark(false, 'مفيش')}</td>
-      <td>${p.has_description ? mark(true, 'موجود') : mark(false, 'مفيش')}</td>
+      <td>${p.title_length ? mark(true, `${num(p.title_length)} حرف`) : mark(false, 'ما فيه')}</td>
+      <td>${p.has_description ? mark(true, 'موجود') : mark(false, 'ما فيه')}</td>
       <td>${mark((p.h1_count as number ?? 0) === 1, num(p.h1_count))}</td>
       <td>${imgs ? mark((p.images_without_alt as number ?? 0) === 0, `${num(p.images_without_alt)} من ${num(imgs)}`) : '—'}</td>
     </tr>`;
@@ -417,7 +452,7 @@ function pagesTable(facts: Record<string, unknown> | null): string {
       <thead><tr><th>الصفحة</th><th>العنوان (title)</th><th>الوصف</th><th>H1</th><th>صور بدون alt</th></tr></thead>
       <tbody>${rows}</tbody>
     </table>
-    <p class="after-table">القراءة دي على <strong>${num(pages.length + 1)}</strong> صفحة من الموقع (الرئيسية + أهم الصفحات الداخلية المرتبطة بيها)، مش عيّنة كاملة للموقع كله.</p>`;
+    <p class="after-table">القراءة هذي على <strong>${num(pages.length + 1)}</strong> صفحة من الموقع (الرئيسية + أهم الصفحات الداخلية المرتبطة فيها)، مو عيّنة كاملة للموقع كله.</p>`;
 }
 
 /** فحوصات على مستوى الموقع كله — مش على صفحة واحدة. */
@@ -426,7 +461,7 @@ function siteChecksTable(facts: Record<string, unknown> | null): string {
   if (!c) return '';
   const num = (v: unknown) => (typeof v === 'number' ? v.toLocaleString(LATIN_DIGITS) : '—');
   const verdict = (v: unknown, good: string, bad: string) =>
-    v == null ? '<span>مااتأكدناش</span>' : `<span class="${v ? 'ok' : 'bad'}">${v ? good : bad}</span>`;
+    v == null ? '<span>ما تأكدنا</span>' : `<span class="${v ? 'ok' : 'bad'}">${v ? good : bad}</span>`;
 
   const sitemapCell = c.sitemap_is_index != null
     ? `فهرس فيه ${num(c.sitemap_is_index)} ملف`
@@ -434,31 +469,31 @@ function siteChecksTable(facts: Record<string, unknown> | null): string {
       ? (c.sitemap_url_count as number) > 0
         ? `<span class="${(c.sitemap_url_count as number) >= 10 ? 'ok' : 'bad'}">${num(c.sitemap_url_count)} رابط</span>`
         : '<span class="bad">فاضي</span>'
-      : '<span class="bad">مش موجود</span>';
+      : '<span class="bad">مو موجود</span>';
 
   const rows: [string, string][] = [
-    ['عدد الصفحات اللي اتقريت', num(c.pages_read)],
+    ['عدد الصفحات اللي انقرت', num(c.pages_read)],
     [
       'التحويل من http لـ https',
-      verdict(c.http_redirects_to_https, 'بيتحوّل تلقائي', 'مابيتحوّلش — زيارة مكشوفة'),
+      verdict(c.http_redirects_to_https, 'يتحوّل تلقائي', 'ما يتحوّل — زيارة مكشوفة'),
     ],
     [
-      'رابط غلط بيرجّع 404',
+      'رابط غلط يرجّع 404',
       c.missing_page_returns_404 == null
-        ? '<span>مااتأكدناش</span>'
+        ? '<span>ما تأكدنا</span>'
         : c.missing_page_returns_404
           ? '<span class="ok">نعم</span>'
-          : `<span class="bad">لأ — بيرجّع ${num(c.missing_page_status)}، فجوجل بيفهرس صفحات وهمية</span>`,
+          : `<span class="bad">لا — يرجّع ${num(c.missing_page_status)}، فجوجل يفهرس صفحات وهمية</span>`,
     ],
     ['خريطة الموقع (sitemap.xml)', sitemapCell],
-    ['robots.txt بيدلّ على الخريطة', verdict(c.robots_names_sitemap, 'نعم', 'لأ')],
+    ['robots.txt يدلّ على الخريطة', verdict(c.robots_names_sitemap, 'نعم', 'لا')],
     [
-      'robots.txt بيمنع الموقع كله',
+      'robots.txt يمنع الموقع كله',
       c.robots_blocks_everything == null
-        ? '<span>مااتأكدناش</span>'
+        ? '<span>ما تأكدنا</span>'
         : c.robots_blocks_everything
-          ? '<span class="bad">نعم — ده بيقفل الموقع على جوجل</span>'
-          : '<span class="ok">لأ</span>',
+          ? '<span class="bad">نعم — هذا يقفل الموقع على جوجل</span>'
+          : '<span class="ok">لا</span>',
     ],
   ];
 
@@ -500,8 +535,8 @@ function diagnosisHtml(works: string[], fails: string[]): string {
     </div>`;
 
   return `<div class="cols">
-    ${works.length ? col('يعمل جيدًا', '✓', works, 'col-ok') : ''}
-    ${fails.length ? col('لا يعمل', '✗', fails, 'col-bad') : ''}
+    ${works.length ? col('شغّال زين', '✓', works, 'col-ok') : ''}
+    ${fails.length ? col('ما يشتغل', '✗', fails, 'col-bad') : ''}
   </div>`;
 }
 
@@ -587,7 +622,7 @@ function documentHtml(input: ReportPdfInput): string {
     forTeam && input.owner && `المسؤول: ${esc(input.owner)}`,
   ].filter(Boolean) as string[];
 
-  // مصدر الأرقام: بيتغيّر بتغيّر عدد الصفحات اللي اتقريت فعلاً، فالملاحظة ما تدّعيش
+  // مصدر الأرقام: بيتغيّر بتغيّر عدد الصفحات اللي انقرت فعلاً، فالملاحظة ما تدّعيش
   // قراءة أوسع من اللي حصل.
   const pagesRead = Number(((input.facts?.site_checks ?? {}) as Record<string, unknown>).pages_read ?? 0);
   const readScope = pagesRead > 1
@@ -615,11 +650,11 @@ function documentHtml(input: ReportPdfInput): string {
       : stat(String(socials), '', 'حساب تواصل')}
   </div>`;
 
-  const provenance = `<p class="note">ملاحظة: كل الأرقام أعلاه مقروءة آليًا من ${readScope} بتاريخ ${esc(when)}، وقابلة للتغيّر. وجود بكسل تتبع معناه إن الأداة مركّبة — مش دليل على حملة شغالة دلوقتي.</p>`;
+  const provenance = `<p class="note">ملاحظة: كل الأرقام أعلاه مقروءة آليًا من ${readScope} بتاريخ ${esc(when)}، وقابلة للتغيّر. وجود بكسل تتبع معناه إن الأداة مركّبة — مو دليل على حملة شغّالة الحين.</p>`;
 
   const body = hasSections
     ? `
-      ${unreadableNotice(input.facts)}
+      ${unreadableNotice(input.facts, true)}
       ${renderLimitedNotice(input.facts)}
 
       ${r?.summary ? section(1, 'SUMMARY', 'الملخّص التنفيذي', `<div class="callout">${inline(r.summary)}</div>`, 'التنفيذي') : ''}
@@ -635,7 +670,7 @@ function documentHtml(input: ReportPdfInput): string {
       ${section(4, 'SPEED', 'سرعة الموقع', (r?.speed ? `<p>${inline(r.speed)}</p>` : '')
         + speedChart(input.facts) + imagesChart(input.facts) + speedTable(input.facts), 'الموقع')}
 
-      ${section(5, 'DIAGNOSIS', 'ما يعمل وما لا يعمل', diagnosisHtml(works, fails), 'لا يعمل')}
+      ${section(5, 'DIAGNOSIS', 'اللي شغّال واللي ما يشتغل', diagnosisHtml(works, fails), 'ما يشتغل')}
 
       ${r?.verdict ? `<div class="verdict">${inline(r.verdict)}<span class="verdict-tag">— الخلاصة</span></div>` : ''}
 
@@ -647,7 +682,7 @@ function documentHtml(input: ReportPdfInput): string {
         ${input.audience === 'team'
           ? section(8, 'CALL', 'أسئلة المكالمة',
               (r?.questions ?? []).length
-                ? `<div class="internal">للاستخدام الداخلي — مش للإرسال للعميل</div>
+                ? `<div class="internal">للاستخدام الداخلي — مو للإرسال للعميل</div>
                    <ul class="qs">${(r?.questions ?? []).map(q => `<li>${inline(q)}</li>`).join('')}</ul>`
                 : '', 'المكالمة')
           : ''}
@@ -663,7 +698,7 @@ function documentHtml(input: ReportPdfInput): string {
         + pagesTable(input.facts) + siteChecksTable(input.facts), 'التقنية')}
       ${section(3, 'SPEED', 'سرعة الموقع',
         speedChart(input.facts) + imagesChart(input.facts) + speedTable(input.facts), 'الموقع')}
-      ${legacyMarkdown(input.reportMd || 'مفيش تحليل مكتوب في التقرير ده.')}
+      ${legacyMarkdown(input.reportMd || 'ما فيه تحليل مكتوب في هذا التقرير.')}
       ${provenance}
     `;
 

@@ -377,7 +377,9 @@ function detectPlatform(html: string, host: string): string {
   if (host.includes('salla') || h.includes('salla.sa') || h.includes('cdn.salla')) return 'سلة (Salla)'
   if (host.includes('zid.store') || h.includes('zid.store')) return 'زد (Zid)'
   if (h.includes('cdn.shopify') || h.includes('shopify.com')) return 'Shopify'
-  if (h.includes('woocommerce')) return 'WooCommerce'
+  // ⚠ ووكوميرس إضافة جوة ووردبرس، مش منصة لوحدها. موقع تطوير عقاري بيطلع له
+  // تقرير يقول «منصتكم WooCommerce» وهو مابيبيعش أونلاين — صح تقنيًا وغريب للعميل.
+  if (h.includes('woocommerce')) return 'WordPress + WooCommerce'
   if (h.includes('wp-content') || h.includes('wp-includes')) return 'WordPress'
   if (h.includes('wix.com') || h.includes('_wix')) return 'Wix'
   if (h.includes('squarespace')) return 'Squarespace'
@@ -385,19 +387,42 @@ function detectPlatform(html: string, host: string): string {
   return 'غير معروف'
 }
 
+/**
+ * حسابات السوشيال اللي موجودة في الصفحة.
+ *
+ * ⚠ الغلط هنا بيتكلف عميل، في الاتجاهين:
+ * ١) **حساب موجود وماشفناه**، فالتقرير يقول «ناقص» وهو موجود. اتقاس على raf-advanced.sa:
+ *    سناب شات الموقع مكتوب `snapchat.com/@rafgrope`، والنمط كان بيدوّر على
+ *    `/add/` بس، فالسستم قرا ٣ حسابات والموقع فيه ٤. نفس نوع الغلط اللي
+ *    خلّى عميلة ترد «عندنا سوشل ميديا موجودة بالموقع» (ديسمبر ٢٠٢٦).
+ * ٢) **زرار مشاركة اتحسب حساب**، فالتقرير ينسب للعميل حاجة مش عنده.
+ *    `facebook.com/sharer/sharer.php` و `twitter.com/intent/tweet` كانوا بيطابقوا الأنماط.
+ * فكل نمط بقى يرفض مسارات المشاركة والـ SDK صراحة.
+ */
 function socialLinks(html: string): Record<string, string> {
   const out: Record<string, string> = {}
+  // مسارات ماهيش حساب: أزرار مشاركة، نوافذ مشاركة، بكسلز، صفحات المنصة نفسها
+  const notAnAccount = /^(?:sharer|share|share\.php|intent|dialog|plugins|tr|v\d|ajax|home|privacy|policies|legal|about|help|login|signin|hashtag|search|explore|embed|oembed|watch|results)$/i
   const pats: [string, RegExp][] = [
-    ['instagram', /https?:\/\/(?:www\.)?instagram\.com\/[A-Za-z0-9._-]{2,40}/i],
-    ['tiktok', /https?:\/\/(?:www\.)?tiktok\.com\/@[A-Za-z0-9._-]{2,40}/i],
-    ['twitter', /https?:\/\/(?:www\.)?(?:twitter|x)\.com\/[A-Za-z0-9_]{2,30}/i],
-    ['snapchat', /https?:\/\/(?:www\.)?snapchat\.com\/add\/[A-Za-z0-9._-]{2,40}/i],
-    ['facebook', /https?:\/\/(?:www\.)?facebook\.com\/[A-Za-z0-9._-]{2,60}/i],
-    ['linkedin', /https?:\/\/(?:[a-z]{2,3}\.)?linkedin\.com\/(?:company|in)\/[A-Za-z0-9._-]{2,60}/i],
-    ['youtube', /https?:\/\/(?:www\.)?youtube\.com\/(?:@|channel\/|c\/)[A-Za-z0-9._-]{2,60}/i],
-    ['whatsapp', /https?:\/\/(?:wa\.me|api\.whatsapp\.com)\/[^"'\s<>]{3,40}/i],
+    ['instagram', /https?:\/\/(?:www\.)?instagram\.com\/([A-Za-z0-9._-]{2,40})/i],
+    ['tiktok', /https?:\/\/(?:www\.)?tiktok\.com\/@([A-Za-z0-9._-]{2,40})/i],
+    ['twitter', /https?:\/\/(?:www\.)?(?:twitter|x)\.com\/([A-Za-z0-9_]{2,30})/i],
+    // سناب: الشكل القديم /add/<user> والشكل الحالي /@<user>، وكمان /u/<user>
+    ['snapchat', /https?:\/\/(?:www\.)?snapchat\.com\/(?:add\/|@|u\/)([A-Za-z0-9._-]{2,40})/i],
+    ['facebook', /https?:\/\/(?:[a-z-]{2,8}\.)?facebook\.com\/([A-Za-z0-9._-]{2,60})/i],
+    ['linkedin', /https?:\/\/(?:[a-z]{2,3}\.)?linkedin\.com\/(?:company|in)\/([A-Za-z0-9._-]{2,60})/i],
+    ['youtube', /https?:\/\/(?:www\.)?youtube\.com\/(?:@|channel\/|c\/)([A-Za-z0-9._-]{2,60})/i],
+    ['whatsapp', /https?:\/\/(?:wa\.me|api\.whatsapp\.com)\/([^"'\s<>]{3,40})/i],
   ]
-  for (const [k, re] of pats) { const m = html.match(re); if (m) out[k] = m[0] }
+  for (const [k, re] of pats) {
+    // أول مطابقة ممكن تكون زرار مشاركة، والحساب الحقيقي بعدها — فبنلف على كل المطابقات
+    const all = html.matchAll(new RegExp(re.source, 'gi'))
+    for (const m of all) {
+      if (notAnAccount.test(m[1] ?? '')) continue
+      out[k] = m[0]
+      break
+    }
+  }
   return out
 }
 
@@ -914,6 +939,7 @@ Deno.serve(async (req) => {
 - وجود Pixel معناه إن أداة تتبع مركّبة بس.
 - compressed = null يعني **ما قدرنا نتأكد** من الضغط، مو إنه مطفي. ممنوع تقول إن الضغط مو مفعّل إلا لو compressed = false بالضبط؛ ولو كان null ما تذكر الضغط خالص.
 - page_kb هو حجم الصفحة **بعد فك الضغط**، مو اللي ينزل على شبكة الزائر. لو transfer_kb موجود فهو اللي ينزل فعلًا — اذكره هو، وما تخلي الرقم الكبير يبان مشكلة وهو مضغوط.
+- أرقام الصور والكلمات والعناوين مقروءة من كود الصفحة الأصلي، والموقع ممكن يضيف زيادة بالجافاسكربت. فقول «في قراءتنا لكود الصفحة»، وما تقدّمها كعدد نهائي مقفول.
 - ttfb_ms مقيس من سيرفرنا مو من جهاز الزائر السعودي، فهو مؤشر مو حكم نهائي.
 - غياب الدليل مو دليل الغياب. العميل فاتح موقعه قدامه وهو يقرا التقرير — أي جملة تقول إن شي ناقص وهو موجود تحرق التقرير كله واللي كتبه.
 - اسم المنصة اكتبه زي ما هو في platform بالضبط، ما تترجمه وما تغيّر فيه حرف.

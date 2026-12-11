@@ -254,6 +254,33 @@ system for a store whose truth is known, then read the same page in a real brows
 footer — Pro Loot's social links only attach after scrolling) and compare field by field. Three
 rounds were needed; `tsc` and a clean build caught none of it.
 
+### ⚠ حسابات السوشيال: الغلط في الاتجاهين بيتكلف عميل (analyze-lead v27)
+
+فحص `socialLinks` على موقع حقيقي طلّع غلطتين متضادتين، والاتنين بيحرقوا التقرير:
+
+1. **حساب موجود وماشفناه.** سناب شات بقى `snapchat.com/@user`، والنمط كان بيدوّر
+   على `snapchat.com/add/user` بس. فعلى raf-advanced.sa السستم قرا ٣ حسابات والموقع
+   فيه ٤ — نفس نوع الغلط اللي خلّى عميلة ترد «عندنا سوشل ميديا موجودة بالموقع».
+2. **زرار مشاركة اتحسب حساب.** `facebook.com/sharer/sharer.php` و `twitter.com/intent/tweet`
+   كانوا بيطابقوا الأنماط، وكمان `facebook.com/tr?id=` (بكسل ميتا). فأي موقع فيه
+   أزرار شير كان التقرير ينسب له حسابات فيسبوك وتويتر مش عنده.
+
+الحل: كل نمط بقى له مجموعة التقاط لاسم المستخدم، وقايمة `notAnAccount`
+(sharer · share · intent · dialog · plugins · tr · embed · إلخ) تترفض، **واللف على كل
+المطابقات مش أول واحدة** — لأن زرار الشير غالبًا فوق والحساب الحقيقي في الفوتر.
+المنطق متختبر على ست حالات قبل النشر (منها «أزرار شير بس» المفروض ترجّع فاضي،
+و«شير + حساب حقيقي بعده» المفروض ترجّع الحقيقي).
+
+وكمان: `h.includes('woocommerce')` كان بيرجّع `WooCommerce` لوحدها، فموقع تطوير
+عقاري بيطلع له تقرير يقول «منصتكم WooCommerce» وهو مابيبيعش أونلاين — صح
+تقنيًا وغريب للعميل. بقى `WordPress + WooCommerce`.
+
+⚠ **نسخة الـ Edge Function المنشورة تعليقاتها مختصرة عن اللي في الريبو** — نداء النشر
+لازم يشيل الملف كله نصًا في نداء واحد، والملف بقى أكبر من حد النداء. المنطق
+والنصوص والبرومبت متطابقين حرفًا بحرف؛ الفرق في التعليقات بس. **الريبو هو السجل** —
+لو قريت الفنكشن من Supabase ولقيتها أقل شرحًا، ده السبب، وماتبنيش نسخة جديدة
+من المنشورة — ابني من `supabase/functions/analyze-lead/index.ts`.
+
 ### ⚠ أي رابط مكتوب كامل كان يتحسب خارجي — والحارس الجديد بنى عليه (analyze-lead v26)
 
 `seoSignals` كان بيعدّ الروابط كده:

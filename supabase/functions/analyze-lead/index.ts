@@ -490,7 +490,7 @@ function speedSignals(page: FetchedPage) {
  * دي اللي بتخلّي التقرير مقنع: أرقام محدّدة («١٨ صورة من ٢٤ من غير نص بديل»)
  * بدل كلام عام. كل رقم هنا مقروء من الـ HTML، مفيش ولا تخمين.
  */
-function seoSignals(html: string) {
+function seoSignals(html: string, pageHost = '') {
   const imgs = [...html.matchAll(/<img\b[^>]*>/gi)].map(m => m[0])
   const withoutAlt = imgs.filter(tag => !/\balt\s*=\s*["'][^"']+["']/i.test(tag)).length
   const h1 = [...html.matchAll(/<h1\b[^>]*>([\s\S]{0,200}?)<\/h1>/gi)].map(m => m[1].replace(/<[^>]+>/g, '').trim())
@@ -500,12 +500,22 @@ function seoSignals(html: string) {
   const desc = html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']{1,400})/i)?.[1]?.trim() ?? ''
 
   // روابط داخلية مقابل خارجية: الربط الداخلي هو اللي بيوزّع قوة الصفحات على بعضها
+  // ⚠ كان أي رابط مكتوب كامل يتحسب **خارجي**، حتى لو على نفس الموقع.
+  // ووردبرس وسلة وأغلب المنصات تكتب روابطها كاملة، فالنتيجة كانت internal_links = 0
+  // لمواقع عندها عشرات الروابط. اتقاس على raf-advanced.sa (ديسمبر ٢٠٢٦):
+  // السستم قرا صفر والمتصفح قرا ٣٨.
+  // وأخطر من كده: حارس render_limited يشتغل لما الروابط الداخلية <= 3،
+  // فكل موقع يكتب روابطه كاملة كان يتسجّل «قراءة ناقصة» غلط والتقرير يسكت عن نص محتواه.
+  const bare = pageHost.replace(/^www\./, '').toLowerCase()
   let internal = 0, external = 0
   for (const m of html.matchAll(/<a\b[^>]*href\s*=\s*["']([^"']+)["']/gi)) {
     const href = m[1]
-    if (/^(?:#|mailto:|tel:|javascript:)/i.test(href)) continue
-    if (/^https?:\/\//i.test(href)) external++
-    else internal++
+    if (/^(?:#|mailto:|tel:|javascript:|data:)/i.test(href)) continue
+    const abs = href.match(/^https?:\/\/([^/?#]+)/i)
+    if (!abs) { internal++; continue }
+    const linkHost = abs[1].replace(/^www\./, '').toLowerCase()
+    if (bare && (linkHost === bare || linkHost.endsWith('.' + bare))) internal++
+    else external++
   }
 
   return {
@@ -563,17 +573,6 @@ function meta(html: string) {
     hasCart: /add[-_ ]?to[-_ ]?cart|أضف للسلة|اضافة للسلة|السلة/i.test(html),
     prices: [...html.matchAll(/(\d[\d,.]{1,9})\s*(?:ر\.س|ريال|SAR)/gi)].slice(0, 12).map(m => m[1]),
   }
-}
-
-/** هل الملف ده موجود على الموقع؟ (robots.txt / sitemap.xml) */
-async function headOk(url: string, ms = 4000): Promise<boolean> {
-  const ctl = new AbortController()
-  const t = setTimeout(() => ctl.abort(), ms)
-  try {
-    const r = await fetch(url, { signal: ctl.signal, redirect: 'follow' })
-    try { await r.body?.cancel() } catch { /* ignore */ }
-    return r.ok
-  } catch { return false } finally { clearTimeout(t) }
 }
 
 /** حالة رد مجرّدة لرابط واحد — بنستخدمها في فحص 404 والتحويل لـ https. */
@@ -636,7 +635,9 @@ function pickInternalPages(html: string, target: string, max = 3): string[] {
 
 /** قراءة سريعة لصفحة داخلية: الحد الأدنى اللي يقول إن الصفحة دي مظبوطة ولا لأ. */
 function pageSummary(url: string, page: FetchedPage) {
-  const s = seoSignals(page.html)
+  let h = ''
+  try { h = new URL(url).host } catch { /* ignore */ }
+  const s = seoSignals(page.html, h)
   return {
     url,
     status: page.status,
@@ -726,11 +727,13 @@ Deno.serve(async (req) => {
 
     if (host) {
       const started = Date.now()
-      const [page, age, robots, sitemap] = await Promise.all([
+      // ⚠ robots.txt و sitemap.xml مايتجلبوش هنا. كانوا بيتجلبوا **مرتين** كل واحد
+      // في نفس التقرير: مرة بـ headOk هنا عشان «موجود ولا لأ» ومرة كاملين تحت
+      // (statusOf للـ robots و sitemapUrls للخريطة). الجلبة التانية بتقول نفس
+      // الإجابة وزيادة، فالأولانين اتشالو — طلبين أقل على موقع العميل في كل تقرير.
+      const [page, age] = await Promise.all([
         fetchPage(target),
         domainAge(host),
-        headOk(`https://${host}/robots.txt`),
-        headOk(`https://${host}/sitemap.xml`),
       ])
       facts.load_ms = Date.now() - started
       facts.domain = { host, page: target, ...(age ?? { age_years: null, note: 'ما فيه بيانات RDAP للدومين هذا' }) }
@@ -738,19 +741,49 @@ Deno.serve(async (req) => {
         const html = page.html
         facts.site_reachable = true
         facts.platform = detectPlatform(html, host)
-        facts.social = socialLinks(html)
-        facts.social_count = Object.keys(socialLinks(html)).length
+        const social = socialLinks(html)
+        facts.social = social
+        facts.social_count = Object.keys(social).length
         facts.marketing_tags = marketingTags(html)
         facts.meta = meta(html)
-        facts.seo = { ...seoSignals(html), has_robots_txt: robots, has_sitemap_xml: sitemap }
+        facts.seo = { ...seoSignals(html, host) }
         facts.speed = speedSignals(page)
         facts.trust = trustSignals(html)
         facts.html_bytes = html.length
 
+        // صفحة من غير عنوان ولا كلام = غالبًا قشرة JavaScript بتتبني في المتصفح،
+        // أو صفحة حماية. ساعتها القراءات مش ناقصة عند العميل — إحنا اللي ماقريناش.
+        const seo = facts.seo as Record<string, unknown>
+        if (!seo.title_length && (seo.words_on_page as number) < 60) {
+          facts.page_unreadable = true
+          facts.site_note = 'الصفحة رجعت شبه فاضية (غالبًا تنبني بالجافاسكربت أو فيها حماية) — القراءات التقنية تحتها مو دليل على نقص عند العميل'
+        }
+
+        // ⚠ أخطر من الصفحة الفاضية: الصفحة اللي بتيجي **نص مبنية**. سلة وزد بيرجّعوا
+        // قشرة فيها عنوان وكلام كفاية إنها تعدّي من الفحص اللي فوق، بس الفوتر والروابط
+        // الداخلية وأيقونات السوشيال والتقييمات كلها بتتركّب في المتصفح. ساعتها بنقرا
+        // صفر لينكات سوشيال وصفر روابط داخلية ونقولها للعميل كـ«غياب» — وهو فاتح موقعه
+        // قدامه وشايفهم. حصلت فعليًا مع تلات تقارير اتبعتت لعملاء (ديسمبر ٢٠٢٦):
+        // متجر عنده إنستقرام وسناب وتيك توك والتقرير قال «واتساب بس»، وتاني التقرير
+        // قال عنه «الروابط الداخلية = 0» وهو عنده ١٨٧.
+        const noJsMarker = /enable-javascript\.com|enable JavaScript|تفعيل الجافا|يرجى تفعيل/i.test(html)
+        const internalLinks = Number(seo.internal_links ?? 0)
+        if (noJsMarker || internalLinks <= 3) {
+          facts.render_limited = true
+          facts.render_limited_why = noJsMarker
+            ? 'الصفحة تطلب جافاسكربت عشان تنبني (رسالة «فعّل الجافاسكربت» موجودة في الكود)'
+            : `الصفحة رجعت ${internalLinks} رابط داخلي بس — متجر حقيقي ما يصير كذا، معناه باقي الصفحة ينبني في المتصفح`
+          facts.site_note = (facts.site_note ? facts.site_note + ' · ' : '')
+            + 'قرينا نسخة ناقصة من الصفحة: أي شي يُقرأ من جسم الصفحة (حسابات السوشيال، آراء العملاء، المدونة، الروابط الداخلية، الصور ونصوصها البديلة، العناوين) مو موثوق هنا، وما ينفع نقول إنه ناقص'
+        }
+
         // الموقع كله، مش الصفحة الرئيسية بس: أهم تلات صفحات داخلية + فحوصات على
         // مستوى الموقع (التحويل لـ https، صفحة 404، حجم الـ sitemap، robots).
         // كل ده متوازي وبمهل قصيرة — الفنكشن عندها حد وقت صارم.
-        const inner = pickInternalPages(html, target)
+        // لو القراءة ناقصة (قشرة جافاسكربت) مانجلبش الصفحات الداخلية خالص: هي
+        // هتيجي قشرة بردو، والبرومبت بيرمي قراءتها والتقرير بيسكت عنها،
+        // فكنا بندفع تلات طلبات ووقت في حاجة ماحد بيقراها.
+        const inner = facts.render_limited === true ? [] : pickInternalPages(html, target)
         const [innerPages, probe, insecure, smUrls, robotsBody] = await Promise.all([
           Promise.all(inner.map(u => fetchPage(u, 6000).then(p => (p ? pageSummary(u, p) : { url: u, status: 0 })))),
           statusOf(`https://${host}/intillaq-404-probe-${Date.now()}`, 5000),
@@ -779,36 +812,14 @@ Deno.serve(async (req) => {
           robots_names_sitemap: robotsBody ? /^\s*sitemap:/im.test(robotsBody.body) : null,
         }
 
-        // صفحة من غير عنوان ولا كلام = غالبًا قشرة JavaScript بتتبني في المتصفح،
-        // أو صفحة حماية. ساعتها القراءات مش ناقصة عند العميل — إحنا اللي ماقريناش.
-        const seo = facts.seo as Record<string, unknown>
-        if (!seo.title_length && (seo.words_on_page as number) < 60) {
-          facts.page_unreadable = true
-          facts.site_note = 'الصفحة رجعت شبه فاضية (غالبًا تنبني بالجافاسكربت أو فيها حماية) — القراءات التقنية تحتها مو دليل على نقص عند العميل'
-        }
-
-        // ⚠ أخطر من الصفحة الفاضية: الصفحة اللي بتيجي **نص مبنية**. سلة وزد بيرجّعوا
-        // قشرة فيها عنوان وكلام كفاية إنها تعدّي من الفحص اللي فوق، بس الفوتر والروابط
-        // الداخلية وأيقونات السوشيال والتقييمات كلها بتتركّب في المتصفح. ساعتها بنقرا
-        // صفر لينكات سوشيال وصفر روابط داخلية ونقولها للعميل كـ«غياب» — وهو فاتح موقعه
-        // قدامه وشايفهم. حصلت فعليًا مع تلات تقارير اتبعتت لعملاء (ديسمبر ٢٠٢٦):
-        // متجر عنده إنستقرام وسناب وتيك توك والتقرير قال «واتساب بس»، وتاني التقرير
-        // قال عنه «الروابط الداخلية = 0» وهو عنده ١٨٧.
-        const noJsMarker = /enable-javascript\.com|enable JavaScript|تفعيل الجافا|يرجى تفعيل/i.test(html)
-        const internalLinks = Number(seo.internal_links ?? 0)
-        if (noJsMarker || internalLinks <= 3) {
-          facts.render_limited = true
-          facts.render_limited_why = noJsMarker
-            ? 'الصفحة تطلب جافاسكربت عشان تنبني (رسالة «فعّل الجافاسكربت» موجودة في الكود)'
-            : `الصفحة رجعت ${internalLinks} رابط داخلي بس — متجر حقيقي ما يصير كذا، معناه باقي الصفحة ينبني في المتصفح`
-          facts.site_note = (facts.site_note ? facts.site_note + ' · ' : '')
-            + 'قرينا نسخة ناقصة من الصفحة: أي شي يُقرأ من جسم الصفحة (حسابات السوشيال، آراء العملاء، المدونة، الروابط الداخلية، الصور ونصوصها البديلة، العناوين) مو موثوق هنا، وما ينفع نقول إنه ناقص'
-        }
-
         // تناقض كان بيطلع في التقارير: robots.txt بيدلّ على خريطة الموقع، وفي نفس
         // الوقت has_sitemap_xml = false لأن /sitemap.xml بالظبط مش موجود (الخريطة
         // باسم تاني). النتيجة: «مافيش خريطة موقع» وهي موجودة. لو robots دالّ عليها،
         // الخريطة موجودة والسؤال يتقفل.
+        // وجود الملفين اتحسب من نفس الطلبات اللي فوق، مش من طلبات زيادة.
+        seo.has_robots_txt = robotsBody ? robotsBody.status < 400 : false
+        seo.has_sitemap_xml = smUrls != null
+
         const checks = facts.site_checks as Record<string, unknown>
         if (checks?.robots_names_sitemap === true && seo.has_sitemap_xml === false) {
           seo.has_sitemap_xml = true
@@ -843,7 +854,7 @@ Deno.serve(async (req) => {
     const safeSeo = ['title_length', 'description_length', 'has_description', 'has_schema',
       'has_open_graph', 'has_twitter_card', 'has_canonical', 'has_hreflang', 'has_viewport',
       'has_favicon', 'blocks_indexing', 'has_robots_txt', 'has_sitemap_xml', 'sitemap_note']
-    const safeSpeed = ['ttfb_ms', 'total_ms', 'page_kb', 'compressed', 'compression', 'server']
+    const safeSpeed = ['ttfb_ms', 'total_ms', 'page_kb', 'transfer_kb', 'compressed', 'compression', 'server']
 
     const promptFacts = {
       ...facts,

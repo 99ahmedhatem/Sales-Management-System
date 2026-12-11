@@ -254,6 +254,40 @@ system for a store whose truth is known, then read the same page in a real brows
 footer — Pro Loot's social links only attach after scrolling) and compare field by field. Three
 rounds were needed; `tsc` and a clean build caught none of it.
 
+### ⚠ أي رابط مكتوب كامل كان يتحسب خارجي — والحارس الجديد بنى عليه (analyze-lead v26)
+
+`seoSignals` كان بيعدّ الروابط كده:
+
+```ts
+if (/^https?:\/\//i.test(href)) external++   // أي رابط كامل = خارجي
+else internal++
+```
+
+يعني `https://raf-advanced.sa/about` على موقع raf-advanced.sa كان **خارجي**. ووردبرس
+وسلة وأغلب المنصات بتكتب روابطها كاملة، فالنتيجة كانت `internal_links = 0`
+لمواقع عندها عشرات الروابط — وده نفس الرقم اللي اتبعت لعميل في تقرير برو لوت
+(«الروابط الداخلية = 0» وهو عنده ١٨٧). اتقاس على raf-advanced.sa: السستم قرا صفر،
+والمتصفح قرا ٣٨ رابط داخلي و٩ خارجية.
+
+**والأخطر إن الإصلاح اللي فوق بنى على الرقم الغلط.** حارس `render_limited` بيشتغل لما
+`internal_links <= 3`، فكل موقع بيكتب روابطه كاملة كان يتسجّل «قراءة ناقصة» غلط،
+والتقرير يسكت عن نص محتواه على موقع كنا قادرين نقراه. موقع ووردبرس بيتبني
+على السيرفر واتسجّل على إنه قشرة جافاسكربت. **القاعدة: قبل ما تبني حارس على رقم،
+قيس الرقم نفسه في متصفح حقيقي أولاً** — حارس مبني على قياس مكسور بيوسّع المشكلة
+مش بيقفلها.
+
+العد بقى بمقارنة الـ host: `seoSignals(html, pageHost)`، والـ subdomain يتحسب داخلي.
+
+**والتقرير بقى أخف في نفس النشرة** (ثلاث حجات كانت شغل زيادة ماحد بيقراه):
+- `robots.txt` و `sitemap.xml` كانوا بيتجلبوا **مرتين** كل واحد: `headOk` في الدفعة الأولى
+  عشان «موجود ولا لأ»، وكاملين في الدفعة التانية. الأولانين اتشالو والوجود بيتحسب
+  من التانية (`headOk` اتشالت من الملف خالص).
+- لو `render_limited` شغّال، التلات صفحات الداخلية **ماتتجلبش خالص**: هي هتيجي قشرة
+  بردو، و`promptFacts` بترمي قراءتها والـ PDF بيسكت عنها.
+- `socialLinks` كان بيتندهله مرتين على نفس الـ HTML.
+
+يعني موقع قشرة نزل من ~١٠ طلبات لـ ٥، وموقع عادي من ١٠ لـ ٨.
+
 ### ⚠ A new sheet is screened only if it reaches the front of the queue (migration 099)
 
 The import trigger and the cron were both running, and a newly imported sheet would still have

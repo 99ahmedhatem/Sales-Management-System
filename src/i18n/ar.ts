@@ -1560,5 +1560,5 @@ export const ar: Record<string, string> = {
   'Instagram': 'إنستقرام',
   'Snapchat': 'سناب شات',
   'TikTok': 'تيك توك',
-  'X (Twitter)': 'X (تويتر)',
+  'X (Twitter)': 'إكس (تويتر)',
 };

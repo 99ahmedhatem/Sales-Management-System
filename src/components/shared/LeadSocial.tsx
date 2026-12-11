@@ -19,7 +19,7 @@ export const SOCIAL_PLATFORMS = [
   { key: 'instagram', label: 'إنستقرام', color: '#e1306c', hint: '@الحساب أو الرابط' },
   { key: 'snapchat', label: 'سناب شات', color: '#f7d417', hint: '@الحساب أو الرابط' },
   { key: 'tiktok', label: 'تيك توك', color: '#25f4ee', hint: '@الحساب أو الرابط' },
-  { key: 'twitter', label: 'X', color: '#9bb0c9', hint: '@الحساب أو الرابط' },
+  { key: 'twitter', label: 'إكس (تويتر)', color: '#9bb0c9', hint: '@الحساب أو الرابط' },
 ] as const;
 
 export type SocialKey = (typeof SOCIAL_PLATFORMS)[number]['key'];
@@ -212,7 +212,9 @@ export function SocialEditModal({
  * ووجود منصة معيّنة بيتفحص بـ `social->>key is not null`.
  */
 export const SOCIAL_FILTER_OPTIONS = [
-  { value: '', label: 'كل العملاء' },
+  // ⚠ ممنوع يبقى «كل العملاء»: في نفس الصف فلترين تانيين بنفس الاسم،
+  // وتلات قوايم متشابهة معناها محدش عارف أنهي واحدة فيهم دي.
+  { value: '', label: 'كل السوشيال' },
   { value: 'any', label: 'عنده سوشيال' },
   { value: 'none', label: 'مفيش سوشيال' },
   { value: 'any_no_site', label: 'سوشيال بس من غير موقع' },

@@ -290,7 +290,11 @@ function speedTable(facts: Record<string, unknown> | null): string {
   // النطاقات الخارجية، ملفات الخطوط) معدود من وسوم الصفحة — ومع القشرة الوسوم ناقصة،
   // فالأرقام هذي تطلع أقل من الحقيقة وتتقرا كأنها حكم على المتجر. تنشال.
   const rows: [string, string][] = [
-    ['الضغط (gzip/brotli)', judge(Boolean(sp.compressed), sp.compressed ? String(sp.compression) : 'مو مفعّل')],
+    // ⚠ null = ما قدرنا نتأكد (Deno بيشيل هيدر content-encoding بعد ما يفك الضغط).
+    // السطر كان يطبع «مو مفعّل» بالأحمر لكل موقع حتى اللي ضغطه ممتاز.
+    ...(sp.compressed == null
+      ? [['الضغط (gzip/brotli)', '<span>ما تأكدنا من قراءتنا</span>'] as [string, string]]
+      : [['الضغط (gzip/brotli)', judge(Boolean(sp.compressed), sp.compressed ? String(sp.compression ?? 'مفعّل') : 'مو مفعّل')] as [string, string]]),
   ];
   if (facts?.render_limited !== true) {
     rows.push(['إجمالي السكربتات', num(sp.scripts_total)]);

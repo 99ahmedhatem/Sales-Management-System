@@ -7,6 +7,7 @@ import { loadMeetingsPage, Meeting } from '../../data/meetings';
 import { dateLocale } from '../../i18n/locale';
 import { Avatar, Button, RoleBadge, Card, KpiCard, Modal, Pagination, SearchInput, Select, StatusBadge, Table, Td, Tr, WebsiteLink } from '../ui';
 import { EditablePhoneCell, LeadEmail, WebsiteStatusToggle } from '../shared/LeadRowControls';
+import { SOCIAL_FILTER_OPTIONS, SocialCell, SocialEditModal, applySocialFilter, socialMapOf } from '../shared/LeadSocial';
 import { SelectFirstN, fetchAllPages } from '../shared/LeadSelection';
 import { QUALITY_FILTER_OPTIONS, REGION_OPTIONS } from '../shared/DistributeLeadsModal';
 import { EMAIL_FILTER_OPTIONS, PHONE_FILTER_OPTIONS, SEGMENT_FILTER_OPTIONS, STATUS_FILTER_OPTIONS } from '../shared/leadFilterOptions';
@@ -104,6 +105,9 @@ export default function ManagerDashboard({ userId }: Props) {
   // 071: the email found on the client's site, and companies (B2B) / shops (B2C)
   const [emailFilter, setEmailFilter] = useState('');
   const [segmentFilter, setSegmentFilter] = useState('');
+  const [socialFilter, setSocialFilter] = useState('');
+  /** 102: العميل المفتوح له مودال حسابات السوشيال */
+  const [socialLead, setSocialLead] = useState<Lead | null>(null);
   // 073: contact tracking — the five filters run in the database, the row state in its own map
   const contactF = useContactFilters();
   const [contactState, setContactState] = useState<Record<string, ContactState>>({});
@@ -232,6 +236,7 @@ export default function ManagerDashboard({ userId }: Props) {
     if (emailFilter === 'business') q = q.not('email', 'is', null).eq('email_enrich_note', 'found');
     if (segmentFilter === 'b2b') q = q.eq('is_b2b', true);
     if (segmentFilter === 'b2c') q = q.eq('is_b2b', false);
+    q = applySocialFilter(q, socialFilter);
     q = applyContactFilters(q, contactF.filters);
     return q;
   };
@@ -242,7 +247,7 @@ export default function ManagerDashboard({ userId }: Props) {
     return () => clearTimeout(timer);
   }, [leadSearch]);
 
-  const filtersKey = [debouncedSearch, leadStatus, leadCountry, leadTypeFilter.join(','), typeMatchAll, leadQuality, leadPhone, websiteFilter, websiteReasonFilter, distribution, emailFilter, segmentFilter, contactF.key].join('|');
+  const filtersKey = [debouncedSearch, leadStatus, leadCountry, leadTypeFilter.join(','), typeMatchAll, leadQuality, leadPhone, websiteFilter, websiteReasonFilter, distribution, emailFilter, segmentFilter, socialFilter, contactF.key].join('|');
   useEffect(() => setLeadPage(0), [filtersKey]);
 
   // The leads table: filtered and paged on the server
@@ -275,6 +280,8 @@ export default function ManagerDashboard({ userId }: Props) {
           email: row.email ?? undefined,
           emailSource: row.email_source ?? undefined,
           emailEnrichNote: row.email_enrich_note ?? undefined,
+          social: socialMapOf(row),
+          socialCount: row.social_count ?? 0,
           isB2b: row.is_b2b ?? undefined,
           dataQuality: row.data_quality ?? 'normal',
           status: row.status,
@@ -416,7 +423,7 @@ export default function ManagerDashboard({ userId }: Props) {
     const pageIds = new Set(allLeads.map(lead => lead.id));
     setSelectedPoolLeads(prev => allPoolSelected ? prev.filter(id => !pageIds.has(id)) : [...new Set([...prev, ...pageIds])]);
   };
-  const hasFilters = Boolean(leadSearch.trim() || leadStatus || leadCountry || leadTypeFilter.length || leadQuality || leadPhone || websiteFilter || websiteReasonFilter || distribution || emailFilter || segmentFilter || hasContactFilters(contactF.filters));
+  const hasFilters = Boolean(leadSearch.trim() || leadStatus || leadCountry || leadTypeFilter.length || leadQuality || leadPhone || websiteFilter || websiteReasonFilter || distribution || emailFilter || segmentFilter || socialFilter || hasContactFilters(contactF.filters));
   const clearFilters = () => {
     setLeadSearch(''); setLeadStatus(''); setLeadCountry(''); setLeadTypeFilter([]); setLeadQuality(''); setLeadPhone(''); setWebsiteFilter(''); setWebsiteReasonFilter(''); setDistribution(''); setEmailFilter(''); setSegmentFilter(''); contactF.clear();
   };
@@ -579,6 +586,7 @@ export default function ManagerDashboard({ userId }: Props) {
           <Select value={distribution} onChange={setDistribution} options={distributionOptions} className="w-52" />
           <Select value={emailFilter} onChange={setEmailFilter} options={EMAIL_FILTER_OPTIONS} className="w-44" />
           <Select value={segmentFilter} onChange={setSegmentFilter} options={SEGMENT_FILTER_OPTIONS} className="w-40" />
+          <Select value={socialFilter} onChange={setSocialFilter} options={SOCIAL_FILTER_OPTIONS} className="w-48" />
           <ContactFilterBar filters={contactF.filters} onChange={contactF.set} />
           {hasFilters && <Button variant="ghost" size="sm" onClick={clearFilters}>{t('Clear filters')}</Button>}
           <Button variant="primary" size="sm" onClick={() => { setAddClientError(''); setAddClientOpen(true); }}>{t('+ Add Lead')}</Button>
@@ -592,7 +600,7 @@ export default function ManagerDashboard({ userId }: Props) {
           </p>
         ) : (
           <div>
-            <Table headers={['', 'No.', 'Code', 'Name', 'Contact', 'Phone', 'Email', 'Company', 'Website', 'Website Status', 'Quantity', 'Status', 'Assigned To', '']}>
+            <Table headers={['', 'No.', 'Code', 'Name', 'Contact', 'Phone', 'Email', 'Social', 'Company', 'Website', 'Website Status', 'Quantity', 'Status', 'Assigned To', '']}>
               {allLeads.map(l => (
                 <Tr key={l.id} onClick={() => setDetailLead(l)}>
                 <Td>
@@ -615,6 +623,7 @@ export default function ManagerDashboard({ userId }: Props) {
                 </Td>
                 <Td><EditablePhoneCell phone={l.phone} onSave={phone => saveInlinePhone(l, phone)} /></Td>
                 <Td><LeadEmail email={l.email} note={l.emailEnrichNote} /></Td>
+                <Td><SocialCell social={socialMapOf({ social: l.social })} onEdit={() => setSocialLead(l)} /></Td>
                 <Td><span className="text-[#a0a0a0] text-xs">{l.company || '—'}</span></Td>
                 <Td><WebsiteLink url={l.website} className="text-[#a0a0a0] text-xs truncate max-w-40 inline-block" /></Td>
                 <Td><WebsiteStatusToggle status={l.websiteStatus} onToggle={nextStatus => toggleWebsiteStatus(l, nextStatus)} /></Td>
@@ -781,6 +790,21 @@ export default function ManagerDashboard({ userId }: Props) {
           </div>
         </div>
       </Modal>
+      {/* 102: تعديل حسابات السوشيال للعميل — الصف بيتحدّث باللي السيرفر رجّعه */}
+      {socialLead && (
+        <SocialEditModal
+          open
+          onClose={() => setSocialLead(null)}
+          leadId={socialLead.id}
+          social={socialMapOf({ social: socialLead.social })}
+          onSaved={saved => {
+            setAllLeads(prev => prev.map(l => (l.id === socialLead.id
+              ? { ...l, social: saved, socialCount: Object.keys(saved).length }
+              : l)));
+            setSocialLead(prev => (prev ? { ...prev, social: saved } : prev));
+          }}
+        />
+      )}
     </div>
   );
 }

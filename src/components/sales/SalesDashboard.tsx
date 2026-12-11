@@ -51,6 +51,8 @@ import { useMyContacts } from "../../hooks/useMyContacts"
 import { ContactStats, ContactedToggle } from "../shared/Contacted"
 import { ContactCell } from "../shared/ContactTracking"
 import { useContactSummary } from "../../hooks/useContactSummary"
+import { useLeadSocial } from "../../hooks/useLeadSocial"
+import { SocialCell } from "../shared/LeadSocial"
 import { Role } from "../../data/crmTypes"
 
 import { dateLocale } from "../../i18n/locale"
@@ -569,6 +571,8 @@ export default function SalesDashboard({ userId, role = "sales" }: Props) {
   const { contacted, toggle: toggleContact } = useMyContacts(userId, [...new Set(meetings.map((m) => m.leadId))])
   // Contact tracking (073) through 077's RPC: this screen reads the meeting snapshot, not `leads`
   const contactSummary = useContactSummary(meetings.map((m) => m.leadId))
+  // 102: حسابات السوشيال للعرض بس — السيلز بيشوف ومابيعدلش (can_edit_lead)
+  const leadSocial = useLeadSocial(meetings.map((m) => m.leadId))
   const [contactStatsKey, setContactStatsKey] = useState(0)
 
   // The search ran in the database over every page, so these rows are already the result.
@@ -800,6 +804,7 @@ export default function SalesDashboard({ userId, role = "sales" }: Props) {
                       state={contactSummary.stateFor(m.leadId)}
                       onChanged={(patch) => contactSummary.patch(m.leadId, patch)}
                     />
+                    <SocialCell social={leadSocial.socialFor(m.leadId)} />
                   </div>
                 </div>
                 <div className="flex items-center gap-2 text-[#6b6b6b] text-sm mb-3">
@@ -882,6 +887,7 @@ export default function SalesDashboard({ userId, role = "sales" }: Props) {
               "Contacted",
               "Contact",
               "Phone",
+              "Social",
               "Date & Time",
               "Booked By",
               "Outcome",
@@ -913,6 +919,7 @@ export default function SalesDashboard({ userId, role = "sales" }: Props) {
                       <MeetingWhatsAppButton meeting={m} onChange={(patch) => patchMeeting(m.id, patch)} />
                     </div>
                   </Td>
+                  <Td><SocialCell social={leadSocial.socialFor(m.leadId)} /></Td>
                   <Td>
                     <div className="text-xs text-[#dfff03]">
                       {formatMeetingDate(m.proposedDate, lang)}

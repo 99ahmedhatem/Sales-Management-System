@@ -58,6 +58,14 @@ import { ContactFilterBar, useContactFilters } from "../shared/ContactFilterBar"
 import { ContactCell, ContactState, contactStateFromRow } from "../shared/ContactTracking"
 import WhatsAppButton from "../shared/WhatsAppButton"
 import { LeadReportButton } from "../shared/LeadReportButton"
+import {
+  SOCIAL_FILTER_OPTIONS,
+  SocialCell,
+  SocialEditModal,
+  SOCIAL_COLUMNS,
+  applySocialFilter,
+  socialMapOf,
+} from "../shared/LeadSocial"
 
 /** A row of the queue query. Loose on purpose — see the `as any` note where it is built. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -65,6 +73,8 @@ type QueueRow = { id: string } & Record<string, any>
 
 const QUEUE_COLUMNS =
   "id, customer_number, website, website_status, website_status_source, phone_source, quantity, client_code, name, phone, company, region, source, is_salla_store, data_quality, status, assigned_to, notes, callback_date, free_trial_end_date, needs_meeting, created_at, updated_at, " +
+  // 102: حسابات السوشيال — لازم تتجاب مع الصف عشان الخانة والفلتر يشتغلو
+  SOCIAL_COLUMNS + ", " +
   CONTACT_COLUMNS
 
 /** The three closing statuses: a client with one of them has left the active queue. */
@@ -190,6 +200,9 @@ export default function TelesalesDashboard({ userId, role = "telesales" }: Props
   const [qualityFilter, setQualityFilter] = useState("")
   const [phoneFilter, setPhoneFilter] = useState("")
   const [needsMeetingFilter, setNeedsMeetingFilter] = useState("")
+  const [socialFilter, setSocialFilter] = useState("")
+  /** 102: العميل المفتوح له مودال حسابات السوشيال */
+  const [socialLead, setSocialLead] = useState<TelesalesLead | null>(null)
   // "تواصلت" marks (070)
   const [contactFilter, setContactFilter] = useState("")
   const [tab, setTab] = useState<"queue" | "done">("queue")
@@ -226,6 +239,7 @@ export default function TelesalesDashboard({ userId, role = "telesales" }: Props
     if (phoneFilter === "has") q = q.not("phone", "is", null)
     if (phoneFilter === "missing") q = q.is("phone", null)
     if (needsMeetingFilter) q = q.eq("needs_meeting", true)
+    q = applySocialFilter(q, socialFilter)
     if (myContactIds) {
       // No marks at all: "contacted" matches nothing, "not contacted" matches everything.
       if (contactFilter === "yes") q = q.in("id", myContactIds.length ? myContactIds : [NO_ROW_ID])
@@ -249,6 +263,7 @@ export default function TelesalesDashboard({ userId, role = "telesales" }: Props
     qualityFilter,
     phoneFilter,
     needsMeetingFilter,
+    socialFilter,
     contactFilter,
     tab,
     contactF.key,
@@ -357,6 +372,10 @@ export default function TelesalesDashboard({ userId, role = "telesales" }: Props
             customerNumber: row.customer_number ?? undefined,
 
             website: row.website ?? undefined,
+
+            social: socialMapOf(row),
+
+            socialCount: row.social_count ?? 0,
 
             websiteStatus: row.website_status ?? undefined,
 
@@ -1118,6 +1137,12 @@ export default function TelesalesDashboard({ userId, role = "telesales" }: Props
           className="w-44"
         />
         <Select
+          value={socialFilter}
+          onChange={setSocialFilter}
+          options={SOCIAL_FILTER_OPTIONS}
+          className="w-48"
+        />
+        <Select
           value={contactFilter}
           onChange={setContactFilter}
           options={CONTACT_FILTER_OPTIONS}
@@ -1159,6 +1184,7 @@ export default function TelesalesDashboard({ userId, role = "telesales" }: Props
             "Contacted",
             "Contact",
             "Phone",
+            "Social",
             "Website",
             "Website Status",
             "Quantity",
@@ -1252,6 +1278,12 @@ export default function TelesalesDashboard({ userId, role = "telesales" }: Props
                 <EditablePhoneCell
                   phone={lead.phone}
                   onSave={(phone) => saveInlinePhone(lead, phone)}
+                />
+              </Td>
+              <Td>
+                <SocialCell
+                  social={socialMapOf(lead)}
+                  onEdit={() => setSocialLead(lead)}
                 />
               </Td>
               <Td>
@@ -1653,6 +1685,25 @@ export default function TelesalesDashboard({ userId, role = "telesales" }: Props
         initialLeadId={dealLeadId ?? undefined}
         role={role === "admin" || role === "manager" ? role : undefined}
       />
+      {/* 102: حسابات السوشيال — التيليسيلز يعدّلها على عملائه (can_edit_lead) */}
+      {socialLead && (
+        <SocialEditModal
+          open
+          onClose={() => setSocialLead(null)}
+          leadId={socialLead.id}
+          social={socialMapOf({ social: socialLead.social })}
+          onSaved={(saved) => {
+            setLeads((prev) =>
+              prev.map((l) =>
+                l.id === socialLead.id
+                  ? { ...l, social: saved, socialCount: Object.keys(saved).length }
+                  : l,
+              ),
+            )
+            setSocialLead((prev) => (prev ? { ...prev, social: saved } : prev))
+          }}
+        />
+      )}
     </div>
   )
 }

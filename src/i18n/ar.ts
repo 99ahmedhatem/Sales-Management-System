@@ -1551,4 +1551,14 @@ export const ar: Record<string, string> = {
   // Calls / Clients / Assigned مترجمين فوق خلاص — مش بيتكرروا هنا
   Attempts: "محاولات",
   Replies: "ردود",
+  'Social': 'السوشيال',
+  'Edit social accounts': 'تعديل حسابات السوشيال',
+  'Add social accounts': 'إضافة حسابات سوشيال',
+  'Paste the link or just the handle — the system stores one standard link.': 'الزق الرابط أو المعرف بس، والسستم بيحفظ رابط واحد قياسي.',
+  'These were not saved because they are not a valid account:': 'دي ماتحفظتش لأنها مش حساب صالح:',
+  'Social accounts filled for {n} clients that already existed': 'اتملت حسابات السوشيال لـ {n} عميل كانوا موجودين',
+  'Instagram': 'إنستقرام',
+  'Snapchat': 'سناب شات',
+  'TikTok': 'تيك توك',
+  'X (Twitter)': 'X (تويتر)',
 };

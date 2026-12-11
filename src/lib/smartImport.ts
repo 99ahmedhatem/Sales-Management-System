@@ -10,16 +10,23 @@
 import type { WorkSheet } from 'xlsx';
 
 export type ImportField =
-  | 'name' | 'phone' | 'website' | 'company' | 'region' | 'source' | 'notes' | 'customerNumber' | 'quantity' | 'email';
+  | 'name' | 'phone' | 'website' | 'company' | 'region' | 'source' | 'notes' | 'customerNumber' | 'quantity' | 'email'
+  // 102: شيتات العملاء اللي ملهمش موقع بس عندهم حسابات
+  | 'instagram' | 'snapchat' | 'tiktok' | 'twitter';
+
+/** 102: الحقول اللي بتتجمع في كائن `social` الواحد اللي الـ RPC بياخده. */
+export const SOCIAL_IMPORT_FIELDS = ['instagram', 'snapchat', 'tiktok', 'twitter'] as const;
 
 /** Order of the rows in the review table */
 export const IMPORT_FIELDS: ImportField[] = [
   'name', 'phone', 'website', 'company', 'region', 'source', 'notes', 'customerNumber', 'quantity', 'email',
+  'instagram', 'snapchat', 'tiktok', 'twitter',
 ];
 
 export const IMPORT_FIELD_LABELS: Record<ImportField, string> = {
   name: 'Name', phone: 'Phone', website: 'Website', company: 'Company', region: 'Country',
   source: 'Source', notes: 'Notes', customerNumber: 'Customer Number', quantity: 'Quantity', email: 'Email',
+  instagram: 'Instagram', snapchat: 'Snapchat', tiktok: 'TikTok', twitter: 'X (Twitter)',
 };
 
 export type ColumnMapping = Partial<Record<ImportField, number>>;
@@ -103,6 +110,11 @@ const FIELD_ALIASES: Record<ImportField, string[]> = {
     'الكميه', 'العدد', 'عددالمنتجات', 'عددالاصناف', 'كميه',
   ],
   email: ['email', 'emailaddress', 'mail', 'e-mail', 'البريد', 'البريدالالكتروني', 'الايميل', 'ايميل'],
+  // 102: أسماء أعمدة السوشيال زي ما بتيجي في الشيتات العربية والإنجليزية
+  instagram: ['instagram', 'insta', 'ig', 'instagramlink', 'instagramaccount', 'انستقرام', 'انستجرام', 'انستغرام', 'الانستقرام', 'الانستجرام', 'انستا'],
+  snapchat: ['snapchat', 'snap', 'sc', 'snapchatlink', 'snapchataccount', 'سناب', 'سنابشات', 'سنابشت', 'السناب', 'سناب شات'],
+  tiktok: ['tiktok', 'tik tok', 'tt', 'tiktoklink', 'tiktokaccount', 'تيكتوك', 'تيك توك', 'التيكتوك'],
+  twitter: ['twitter', 'x', 'xcom', 'twitterlink', 'twitteraccount', 'تويتر', 'التويتر', 'اكس'],
 };
 
 // aliases go through the same normalizer as headers, so 'e-mail' → 'email', 'الشركة' → 'الشركه'
@@ -112,6 +124,9 @@ const ALIASES: Record<ImportField, string[]> = Object.fromEntries(
 
 // Specific fields are matched before general ones, so "رقم جوال العميل" is a phone, not a name
 const MATCH_TIERS: ImportField[][] = [
+  // المنصات قبل الموقع: عمود اسمه «رابط الانستقرام» فيه كلمة «رابط» كمان،
+  // ولو الموقع اتمسك الأول هياخده والحساب يروح
+  SOCIAL_IMPORT_FIELDS as unknown as ImportField[],
   ['phone', 'website', 'email'],
   ['customerNumber', 'quantity', 'company', 'region', 'source'],
   ['name', 'notes'],
@@ -122,12 +137,23 @@ const MATCH_ORDER = MATCH_TIERS.flat();
 
 const PHONE_SPLIT = /\s*(?:[,;/|،\n]|\s{2,}|\bor\b|او|أو)\s*/;
 
+/** دومينات السوشيال اللي ماينفعش تتحسب موقع العميل */
+// ⚠ الحد في الأول (^ أو . أو /) ضروري: من غيره `x.com` بتطابق جوة **box.com**
+// وموقع حقيقي بيترفض، و`wa.me` بتطابق جوة iowa.me.
+export const SOCIAL_HOST = /(?:^|[./])(?:instagram|snapchat|tiktok|twitter|x|facebook|linkedin|youtube|wa|whatsapp)\.(?:com|me)\b/i;
+
 export const SNIFF = {
   phone: (v: string) => {
     const first = v.split(PHONE_SPLIT).find(Boolean) ?? '';
     return /^[+]?[\d\s()\-]{7,20}$/.test(first) && first.replace(/\D/g, '').length >= 8;
   },
-  website: (v: string) => /^(https?:\/\/|www\.)|\.(com|net|org|sa|store|shop|app|co|io|me|online|site|ae|eg)(\/|$|\?)/i.test(v) && !/\s/.test(v.trim()) && !v.includes('@'),
+  // ⚠ رابط سوشيال **مش** موقع العميل. من غير الاستثناء ده، شيت فيه عمود
+  // انستقرام وملوش عمود موقع كان ممكن يتخزن instagram.com/x كموقع العميل،
+  // وبعدها تقرير السستم يحلل موقع إنستقرام ويبعته للعميل.
+  website: (v: string) =>
+    (/^(https?:\/\/|www\.)|\.(com|net|org|sa|store|shop|app|co|io|me|online|site|ae|eg)(\/|$|\?)/i.test(v)
+      && !/\s/.test(v.trim()) && !v.includes('@'))
+    && !SOCIAL_HOST.test(v),
   email: (v: string) => /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(v),
   quantity: (v: string) => /^\d{1,6}$/.test(v),
 };
@@ -426,6 +452,12 @@ export interface ImportLeadRow {
   source: string;
   notes: string;
   quantity: number;
+  /**
+   * 102: حسابات السوشيال زي ما هي في الشيت (معرف أو رابط).
+   * ⚠ مابنطبّعهاش هنا عن قصد — `social_url` في الداتابيز هو المطبّع الوحيد،
+   * عشان الاستيراد والتعديل من الشاشة يطلّعوا نفس الرابط بالظبط.
+   */
+  social?: Record<string, string>;
 }
 
 export interface RejectedRow { line: number; reason: string; values: Record<string, string> }
@@ -462,6 +494,9 @@ export function buildImportRows(
       region: normalizeCountry(get(row, 'region')),
       source: get(row, 'source') || 'Excel Import',
       notes,
+      social: Object.fromEntries(
+        SOCIAL_IMPORT_FIELDS.map(f => [f, get(row, f)]).filter(([, v]) => v),
+      ),
     };
     if (!name) {
       rejected.push({ line, reason: 'No name', values: rowValues(out) });
@@ -478,5 +513,7 @@ export function rowValues(r: ImportLeadRow): Record<string, string> {
     Name: r.name, Phone: r.phone, Website: r.website ?? '', Company: r.company, Country: r.region,
     Source: r.source, Notes: r.notes, 'Customer Number': r.customerNumber ? String(r.customerNumber) : '',
     Quantity: r.quantity ? String(r.quantity) : '',
+    Instagram: r.social?.instagram ?? '', Snapchat: r.social?.snapchat ?? '',
+    TikTok: r.social?.tiktok ?? '', X: r.social?.twitter ?? '',
   };
 }

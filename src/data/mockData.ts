@@ -80,6 +80,13 @@ export interface Lead {
   emailEnrichNote?: string;
   /** 071: true for companies (contracting, law, factories, supply, software, agencies…), false for shops */
   isB2b?: boolean;
+  /**
+   * 102: social accounts, for the clients who have no website at all.
+   * Keys: instagram · snapchat · tiktok · twitter. Values are normalized links
+   * built in the database (`social_url`), never in the browser.
+   */
+  social?: Record<string, string>;
+  socialCount?: number;
   /** 070: latest "تواصلت" mark on the client, and who made it */
   contactedAt?: string;
   contactedBy?: string;

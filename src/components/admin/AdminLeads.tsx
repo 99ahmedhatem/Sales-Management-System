@@ -11,6 +11,7 @@ import { useMyContacts } from '../../hooks/useMyContacts';
 import { CONTACT_FILTER_OPTIONS, ContactedToggle } from '../shared/Contacted';
 import { usePersistentState } from '../../hooks/usePersistentState';
 import { EditablePhoneCell, LeadEmail, WebsiteStatusToggle } from '../shared/LeadRowControls';
+import { SOCIAL_FILTER_OPTIONS, SocialCell, SocialEditModal, applySocialFilter, socialMapOf } from '../shared/LeadSocial';
 import { exportRowsToExcel } from '../shared/exportExcel';
 import { SelectFirstN, fetchAllPages, fetchLeadsByIds } from '../shared/LeadSelection';
 import DistributeLeadsModal, { QUALITY_FILTER_OPTIONS, REGION_OPTIONS } from '../shared/DistributeLeadsModal';
@@ -72,6 +73,8 @@ function skippedRow(row: ImportLeadRow, reason: string): SkippedRow {
 interface ImportReport {
   added: number;
   filled: number;     // stores that existed without a phone and got the phone from the file
+  /** 103: existing clients that had no social account at all and took the sheet's */
+  socialFilled: number;
   ignored: number;    // existing website, phone used by another client, or dropped in the file
   skippedRows: SkippedRow[];
 }
@@ -99,6 +102,8 @@ function mapLead(row: any): Lead {
     emailSource: row.email_source ?? undefined,
     emailEnrichNote: row.email_enrich_note ?? undefined,
     isB2b: row.is_b2b ?? undefined,
+    social: socialMapOf(row),
+    socialCount: row.social_count ?? 0,
     lastContactAt: row.last_contact_at ?? undefined,
     lastChannel: row.last_channel ?? undefined,
     repliedAt: row.replied_at ?? undefined,
@@ -170,6 +175,7 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
   const [emailFilter, setEmailFilter] = usePersistentState('leads.email', '');
   // 071: '' | 'b2b' | 'b2c'
   const [segmentFilter, setSegmentFilter] = usePersistentState('leads.segment', '');
+  const [socialFilter, setSocialFilter] = usePersistentState('leads.social', '');
   // Tag (064): set in Lead discovery; '__none__' = clients without a tag
   const [tagFilter, setTagFilter] = usePersistentState('leads.tag', '');
   // "تواصلت" (070): '' | 'yes' | 'no' — contacted by anyone
@@ -182,13 +188,15 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
         .map(r => ({ value: r.tag, label: `${r.tag} (${r.leads})` })));
     });
   }, []);
-  const hasFilters = !!(search.trim() || statusFilter || regionFilter || phoneFilter || typeFilter.length || qualityFilter || assignmentFilter || websiteFilter || websiteReasonFilter || historyFilter || tagFilter || contactFilter || emailFilter || segmentFilter || contactDateFilter || channelFilter || repliedFilter || interestedFilter || followUpFilter);
+  const hasFilters = !!(search.trim() || statusFilter || regionFilter || phoneFilter || typeFilter.length || qualityFilter || assignmentFilter || websiteFilter || websiteReasonFilter || historyFilter || tagFilter || contactFilter || emailFilter || segmentFilter || socialFilter || contactDateFilter || channelFilter || repliedFilter || interestedFilter || followUpFilter);
   const clearFilters = () => {
     setSearch(''); setStatusFilter(''); setRegionFilter(''); setPhoneFilter(''); setTypeFilter([]);
-    setQualityFilter(''); setAssignmentFilter(''); setWebsiteFilter(''); setWebsiteReasonFilter(''); setHistoryFilter(''); setTagFilter(''); setContactFilter('');
+    setQualityFilter(''); setAssignmentFilter(''); setWebsiteFilter(''); setWebsiteReasonFilter(''); setHistoryFilter(''); setTagFilter(''); setContactFilter(''); setSocialFilter('');
   };
   const { confirm, confirmUi } = useConfirm();
   const [showWebsiteChecks, setShowWebsiteChecks] = useState(false);
+  /** 102: العميل المفتوح له مودال تعديل حسابات السوشيال */
+  const [socialLead, setSocialLead] = useState<Lead | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [assignModal, setAssignModal] = useState(false);
   const [assignTo, setAssignTo] = useState('');
@@ -297,6 +305,7 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
     if (emailFilter === 'business') q = q.not('email', 'is', null).eq('email_enrich_note', 'found');
     if (segmentFilter === 'b2b') q = q.eq('is_b2b', true);
     if (segmentFilter === 'b2c') q = q.eq('is_b2b', false);
+    q = applySocialFilter(q, socialFilter);
     if (qualityFilter) q = q.eq('data_quality', qualityFilter);
     q = applyWebsiteFilters(q);
     q = applyDistributionFilter(q, assignmentFilter, filterUsers);
@@ -313,7 +322,7 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
     const loadedUsers = (userRows ?? []).map(mapUser);
 
     const q = debouncedSearch.replace(/[%,()]/g, ' ').trim();
-    const otherFilters = Boolean(q || statusFilter || regionFilter || phoneFilter || typeFilter.length || qualityFilter || websiteFilter || websiteReasonFilter || historyFilter || tagFilter || contactFilter || emailFilter || segmentFilter || contactDateFilter || channelFilter || repliedFilter || interestedFilter || followUpFilter);
+    const otherFilters = Boolean(q || socialFilter || statusFilter || regionFilter || phoneFilter || typeFilter.length || qualityFilter || websiteFilter || websiteReasonFilter || historyFilter || tagFilter || contactFilter || emailFilter || segmentFilter || contactDateFilter || channelFilter || repliedFilter || interestedFilter || followUpFilter);
     // With no filters (or only "Not distributed") the total comes from get_leads_counts, so skip the slow count.
     const countFromRpc = !otherFilters && (assignmentFilter === '' || assignmentFilter === 'unassigned');
 
@@ -361,7 +370,7 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
   useEffect(() => {
     loadData(0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [debouncedSearch, statusFilter, regionFilter, phoneFilter, typeFilter.join(','), typeMatchAll, qualityFilter, assignmentFilter, websiteFilter, websiteReasonFilter, historyFilter, tagFilter, contactFilter, emailFilter, segmentFilter, contactDateFilter, channelFilter, repliedFilter, interestedFilter, followUpFilter]);
+  }, [debouncedSearch, statusFilter, regionFilter, phoneFilter, typeFilter.join(','), typeMatchAll, qualityFilter, assignmentFilter, websiteFilter, websiteReasonFilter, historyFilter, tagFilter, contactFilter, emailFilter, segmentFilter, socialFilter, contactDateFilter, channelFilter, repliedFilter, interestedFilter, followUpFilter]);
 
   // Live updates: when anyone changes a lead or a user, this page refreshes by itself
   useRealtimeRefresh(['leads', 'users'], () => loadData(page, true));
@@ -537,6 +546,11 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
         PHONE: row.phone ?? '',
         EMAIL: row.email ?? '',
         WEBSITE: row.website ?? '',
+        // 102: الحسابات بتتصدّر كروابط جاهزة للفتح من الإكسل
+        INSTAGRAM: socialMapOf(row).instagram ?? '',
+        SNAPCHAT: socialMapOf(row).snapchat ?? '',
+        TIKTOK: socialMapOf(row).tiktok ?? '',
+        X: socialMapOf(row).twitter ?? '',
         TYPES: (Array.isArray(row.lead_types) ? row.lead_types as string[] : []).map(typeLabel).join('، '),
         SALLA: row.is_salla_store ? 'Yes' : 'No',
         TAG: row.tag ?? '',
@@ -703,6 +717,7 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
     const batchSize = 500;
     let added = 0;
     let skipped = 0;
+    let socialFilled = 0;
     let listComplete = true;
     const skippedRows: SkippedRow[] = [...importParsed.rejected];
     const chosenImportTypes = importTypes.length ? importTypes : ['custom'];
@@ -723,6 +738,8 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
         source: row.source,
         notes: row.notes || null,
         quantity: row.quantity || 0,
+        // 102: الحسابات زي ما هي من الشيت؛ import_leads بينضّفها بـ social_clean
+        social: row.social && Object.keys(row.social).length ? row.social : undefined,
       }));
       const { data, error } = await supabase.rpc('import_leads', {
         p_rows: batch, p_is_salla: chosenImportTypes.includes('salla'), p_data_quality: importDataQuality,
@@ -734,9 +751,11 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
         if (added) await loadData(0);
         return;
       }
-      const res = (Array.isArray(data) ? data[0] : data) as { inserted?: number; skipped?: number } | null;
+      const res = (Array.isArray(data) ? data[0] : data) as { inserted?: number; skipped?: number; social_filled?: number } | null;
       added += Number(res?.inserted ?? 0);
       skipped += Number(res?.skipped ?? 0);
+      // 103: عميل موجود أصلاً وملوش سوشيال خد اللي في الشيت — رقم لازم يبان
+      socialFilled += Number(res?.social_filled ?? 0);
       if (!existing) listComplete = false;
       else for (const row of rows) {
         const sitePhone = row.websiteKey ? existing.sites.get(row.websiteKey) : undefined;
@@ -775,6 +794,7 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
     setImportReport({
       added,
       filled,
+      socialFilled,
       ignored: Math.max(0, skipped - filled) + importParsed.rejected.length,
       skippedRows: listComplete ? skippedRows : importParsed.rejected,
     });
@@ -865,6 +885,7 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
         <Select value={interestedFilter} onChange={setInterestedFilter} options={INTERESTED_FILTER_OPTIONS} className="w-40" />
         <Select value={followUpFilter} onChange={setFollowUpFilter} options={FOLLOW_UP_FILTER_OPTIONS} className="w-40" />
         <Select value={segmentFilter} onChange={setSegmentFilter} options={SEGMENT_FILTER_OPTIONS} className="w-40" />
+        <Select value={socialFilter} onChange={setSocialFilter} options={SOCIAL_FILTER_OPTIONS} className="w-48" />
         {can('leads.export') && (
           <Button variant="secondary" size="sm" disabled={exporting} onClick={exportLeads}>
             {exporting ? t('Exporting...') : selected.length > 0 ? t('Export selected ({n})', { n: selected.length }) : t('Export Excel')}
@@ -893,7 +914,7 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
       {/* Table */}
       <div className={loading ? 'opacity-60 pointer-events-none transition-opacity' : 'transition-opacity'}>
         <Card>
-          <Table headers={['', 'Code', 'Name', 'Contacted', 'Contact tracking', 'Follow-up', 'Phone', 'Email', 'Website', 'Website Status', 'Type', 'Quality', 'Status', 'Assigned To', 'Updated', '']}>
+          <Table headers={['', 'Code', 'Name', 'Contacted', 'Contact tracking', 'Follow-up', 'Phone', 'Email', 'Social', 'Website', 'Website Status', 'Type', 'Quality', 'Status', 'Assigned To', 'Updated', '']}>
             <tr className="border-b border-[#262626]">
               <td className="py-3 px-4">
                 <input
@@ -951,6 +972,7 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
                   </Td>
                   <Td><EditablePhoneCell phone={lead.phone} onSave={phone => saveInlinePhone(lead, phone)} /></Td>
                   <Td><LeadEmail email={lead.email} note={lead.emailEnrichNote} /></Td>
+                  <Td><SocialCell social={socialMapOf({ social: lead.social })} onEdit={() => setSocialLead(lead)} /></Td>
                   <Td><WebsiteLink url={lead.website} className="text-[#a0a0a0] text-xs truncate max-w-40 inline-block" /></Td>
                   <Td>
                     <WebsiteStatusToggle status={lead.websiteStatus} onToggle={nextStatus => toggleWebsiteStatus(lead, nextStatus)} />
@@ -1027,6 +1049,22 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
       </div>
 
       {/* Assign Modal */}
+      {/* 102: تعديل حسابات السوشيال. بعد الحفظ بنحدّث الصف في مكانه باللي السيرفر
+          رجّعه — مش باللي اتكتب، ومش بـ reload للصفحة كلها. */}
+      {socialLead && (
+        <SocialEditModal
+          open
+          onClose={() => setSocialLead(null)}
+          leadId={socialLead.id}
+          social={socialMapOf({ social: socialLead.social })}
+          onSaved={saved => {
+            setLeads(prev => prev.map(l => (l.id === socialLead.id
+              ? { ...l, social: saved, socialCount: Object.keys(saved).length }
+              : l)));
+            setSocialLead(prev => (prev ? { ...prev, social: saved } : prev));
+          }}
+        />
+      )}
       <Modal open={assignModal} onClose={() => setAssignModal(false)} title={t('Assign {n} Leads', { n: selected.length })}>
         <div className="space-y-4">
           <p className="text-[#a0a0a0] text-sm">{t('Select who gets these leads (telesales, manager or admin):')}</p>
@@ -1329,6 +1367,9 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
               <div className="text-white font-medium mb-2">{t('Import finished')}</div>
               <div className="text-[#dfff03]">{t('Added: {n} new clients', { n: importReport.added.toLocaleString('en-US') })}</div>
               <div className="text-white">{t('Phone filled for {n} clients that had no phone', { n: importReport.filled.toLocaleString('en-US') })}</div>
+              {importReport.socialFilled > 0 && (
+                <div className="text-white">{t('Social accounts filled for {n} clients that already existed', { n: importReport.socialFilled.toLocaleString('en-US') })}</div>
+              )}
               <div className="text-[#ffc832]">{t('Ignored {n} rows (existing website or phone already used)', { n: importReport.ignored.toLocaleString('en-US') })}</div>
               {importReport.skippedRows.length > 0 && (
                 <div className="pt-2">

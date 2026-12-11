@@ -65,6 +65,15 @@ export interface Lead {
 
   isSallaStore?: boolean
 
+  /**
+   * 102: حسابات السوشيال للعميل اللي ملوش موقع. المفاتيح:
+   * instagram · snapchat · tiktok · twitter، والقيمة رابط مطبّع من الداتابيز.
+   * ⚠ فيه Lead تاني في data/mockData.ts — أي حقل جديد لازم يتضاف في الاتنين.
+   */
+  social?: Record<string, string>
+
+  socialCount?: number
+
   dataQuality?: "high" | "medium" | "normal"
 
   status: LeadStatus

@@ -12,6 +12,7 @@ import WhatsAppButton from './WhatsAppButton';
 import { websiteCategoryLabel } from './WebsiteChecks';
 import { usePermissions } from '../../hooks/usePermissions';
 import { LeadTypeBadges, LeadTypeChecklist, useLeadTypes } from './LeadTypes';
+import { SocialCell, SocialEditModal, SocialMap, socialMapOf } from './LeadSocial';
 import { LeadReportPanel } from './LeadReport';
 import RequestMeetingModal from './RequestMeetingModal';
 
@@ -112,6 +113,13 @@ export default function LeadCard({ leadId, role, onClose }: { leadId: string; ro
   // Client types (set_lead_types). get_lead_card may not return lead_types, so it is read from leads when missing.
   const { types: allTypes } = useLeadTypes();
   const [leadTypes, setLeadTypes] = useState<string[] | null>(null);
+  /**
+   * 102: حسابات السوشيال. get_lead_card بيبني أعمدته بإيده ومابيرجّعهاش،
+   * فبنقراها من leads_social — بتمشي لكل الأدوار لأن الدالة بتطبّق can_view_lead
+   * جوّاها (السيلز مابيقدرش يعمل select على leads).
+   */
+  const [social, setSocial] = useState<SocialMap>({});
+  const [socialOpen, setSocialOpen] = useState(false);
   const [typesDraft, setTypesDraft] = useState<string[] | null>(null);
   const [typesSaving, setTypesSaving] = useState(false);
   const [typesError, setTypesError] = useState('');
@@ -128,6 +136,8 @@ export default function LeadCard({ leadId, role, onClose }: { leadId: string; ro
     else {
       const cardData = card as LeadCardData;
       setData(cardData);
+      const { data: socialRows } = await supabase.rpc('leads_social', { p_lead_ids: [leadId] });
+      setSocial(socialMapOf((socialRows ?? [])[0]));
       if (Array.isArray(cardData?.lead?.lead_types)) setLeadTypes(cardData.lead.lead_types);
       else {
         const { data: row } = await supabase.from('leads').select('lead_types').eq('id', leadId).maybeSingle();
@@ -405,6 +415,19 @@ export default function LeadCard({ leadId, role, onClose }: { leadId: string; ro
                 )}
               </section>
 
+              {/* 102: Social accounts — العميل اللي ملوش موقع دي طريقة الوصول الوحيدة له */}
+              <section className="space-y-2 rounded border border-[#2a2a2a] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs uppercase tracking-wider text-[#6b6b6b]">{t('Social accounts')}</div>
+                  {data.can_edit && can('leads.edit') && (
+                    <Button size="sm" variant="secondary" onClick={() => setSocialOpen(true)}>
+                      {Object.keys(social).length ? t('Edit social accounts') : t('Add social accounts')}
+                    </Button>
+                  )}
+                </div>
+                <SocialCell social={social} />
+              </section>
+
               {/* Website status */}
               <section className="space-y-2 rounded border border-[#2a2a2a] p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -547,6 +570,15 @@ export default function LeadCard({ leadId, role, onClose }: { leadId: string; ro
         lead={requestingMeeting && lead ? { id: lead.id, name: lead.name } : null}
         onClose={() => setRequestingMeeting(false)}
       />
+      {data?.lead && (
+        <SocialEditModal
+          open={socialOpen}
+          onClose={() => setSocialOpen(false)}
+          leadId={data.lead.id}
+          social={social}
+          onSaved={setSocial}
+        />
+      )}
     </div>
   );
 }

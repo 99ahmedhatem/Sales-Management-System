@@ -149,15 +149,53 @@ export const SOCIAL_HOST = /(?:^|[./])(?:instagram|snapchat|tiktok|twitter|x|fac
  */
 export function socialFromUrl(raw: string): { platform: string; handle: string } | null {
   const m = String(raw ?? '').trim().match(
-    /^(?:https?:\/\/)?(?:www\.)?(instagram|tiktok|snapchat|twitter|x|facebook|linkedin|youtube)\.com\/(?:@|add\/|u\/|c\/|channel\/|company\/|in\/)?([A-Za-z0-9._-]{2,40})/i,
+    /^(?:https?:\/\/)?(?:www\.)?(instagram|tiktok|snapchat|twitter|x|facebook|linkedin|youtube)\.com\/([^?#\s]*)/i,
   );
   if (!m) return null;
   const host = m[1].toLowerCase();
   const platform = host === 'x' ? 'twitter' : host;
-  const handle = m[2];
+
+  // ⚠ المسار بيتقشّر على خطوات متفرقة، **مش** بمجموعة اختيارية جوة النمط.
+  // النمط القديم `(?:@|add\/|u\/|...)?` كان بيرجع لورا لما اللي بعد البادئة قصير،
+  // فـ `snapchat.com/add/z` كان يرجّع الحساب **add**. دي نفس خطوات `social_url` في الداتابيز.
+  let path = m[2].replace(/\/+$/, '');
+  const isChannel = platform === 'youtube' && /^channel\//i.test(path);
+  path = path.replace(/^(add|u|c|channel|company|in|profile\.php)\//i, '').replace(/^@/, '');
+  const handle = path.split('/')[0];
+
+  if (!/^[A-Za-z0-9._-]{2,40}$/.test(handle)) return null;
   // مسارات ماهيش حساب (زرار مشاركة، صفحة من صفحات المنصة)
-  if (/^(sharer|share|intent|dialog|plugins|tr|explore|reel|reels|stories|p|watch|results|hashtag)$/i.test(handle)) return null;
-  return { platform, handle };
+  // زودت مسارات المنصة نفسها (add · channel · company …): رابط زي `snapchat.com/add/`
+  // من غير اسم بعديه كان بيرجّع الحساب «add»
+  if (/^(sharer|share|intent|dialog|plugins|tr|ajax|explore|reel|reels|stories|story|p|watch|results|hashtag|search|about|privacy|legal|login|signin|add|u|c|channel|company|in|profile\.php)$/i.test(handle)) return null;
+  return { platform, handle: isChannel ? `channel/${handle}` : handle };
+}
+
+/**
+ * كل حسابات السوشيال اللي في خلية واحدة، واللي فضل منها.
+ *
+ * ⚠ خلية واحدة ممكن تشيل أكتر من حساب — «instagram.com/x ، tiktok.com/@y» — و`socialFromUrl`
+ * بترجّع الأول بس، فالباقي كان بيضيع في صمت. وكمان ممكن تشيل موقع حقيقي
+ * **و** حساب مع بعض، فاللي مش سوشيال بيرجع كـ rest عشان يتحط في خانة الموقع.
+ */
+export function socialsFromText(raw: string): { social: Record<string, string>; rest: string } {
+  const social: Record<string, string> = {};
+  const leftovers: string[] = [];
+  // الفواصل اللي بتتكتب في الشيتات: فاصلة عربي وإنجليزي، سطر جديد، شرطة رأسية، مسافات
+  for (const piece of String(raw ?? '').split(/[,;|\n\r\t]+|\s{2,}|\s(?=https?:\/\/)/)) {
+    const v = piece.trim();
+    if (!v) continue;
+    const hit = socialFromUrl(v);
+    if (hit) {
+      // أول حساب لكل منصة هو اللي يتحسب
+      if (!social[hit.platform]) social[hit.platform] = v;
+    } else if (/^(?:https?:\/\/|www\.)/i.test(v) || /\.[a-z]{2,}(?:\/|$|\?)/i.test(v)) {
+      // ⚠ اللي مش رابط ماينزلش خانة الموقع: خلية زي «انستقرام: <رابط>»
+      // كانت بتحط كلمة «انستقرام:» كموقع العميل.
+      leftovers.push(v);
+    }
+  }
+  return { social, rest: leftovers.join(' ').trim() };
 }
 
 export const SNIFF = {
@@ -513,16 +551,21 @@ export function buildImportRows(
     // «بائعين سوشيال من غير متجر»: ٢٥٠ صف كلهم روابط تيك توك وإنستقرام جوة عمود
     // اسمه «الموقع». لو اتخزن كموقع، تقرير السستم هيحلل موقع تيك توك نفسه.
     const rawSite = get(row, 'website');
-    const siteAsSocial = rawSite ? socialFromUrl(rawSite) : null;
-    if (siteAsSocial && !social[siteAsSocial.platform]) {
-      social[siteAsSocial.platform] = rawSite;
+    // كل الحسابات اللي في الخلية، مش الأول بس؛ واللي مش سوشيال يفضل موقع العميل
+    const fromSite = rawSite ? socialsFromText(rawSite) : { social: {}, rest: rawSite };
+    for (const [platform, url] of Object.entries(fromSite.social)) {
+      if (!social[platform]) social[platform] = url;
     }
-    const website = siteAsSocial ? '' : rawSite;
+    const website = fromSite.rest;
 
     // العميل اللي ملوش موقع: المعرف أوضح من نص البايو في القايمة
     // (متوسط البايو ٤٣ حرف زي «دجاج مندي بـ٣٩ ريال في بريدة - طلب واتساب»).
     // البايو مابيضيعش — بينزل الملاحظات.
-    const handle = siteAsSocial?.handle;
+    // المعرف الأساسي بنفس ترتيب المنصات اللي في الداتابيز (`social_primary`)
+    const primary = ['instagram', 'tiktok', 'snapchat', 'twitter']
+      .map(k => (website ? null : social[k]))
+      .find(Boolean);
+    const handle = primary ? socialFromUrl(primary)?.handle : undefined;
     const name = handle ? `@${handle}` : sheetName;
     const sheetNotes = get(row, 'notes');
     const notes = [

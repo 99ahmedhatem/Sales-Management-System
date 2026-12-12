@@ -60,10 +60,26 @@ export function DomainAgeBadge({ row }: { row: DomainAgeRow | undefined }) {
     );
   }
   if (!row.domain_registered_at) {
-    if (note === 'no_source') {
+    // ⚠ التلات حالات دي حكم **علينا** مش على العميل، فبتتكتب «مش متاح»:
+    //   no_source = مفيش جهة بتنشر تاريخ تسجيل الامتداد ده
+    //   no_cert   = مفيش شهادة SSL نقدّر منها (الدومين السعودي والعماني)
+    // أما not_found فهي معلومة عن العميل فعلاً: الدومين نفسه مش مسجّل.
+    if (note === 'no_source' || note === 'no_cert') {
       return (
-        <span className="text-[10px] text-[#6b6b6b]" title="مفيش جهة بتنشر تاريخ تسجيل الدومين ده">
+        <span
+          className="text-[10px] text-[#6b6b6b]"
+          title={note === 'no_cert'
+            ? 'مفيش شهادة SSL للدومين ده في سجلات الشهادات، فمفيش طريقة نقدّر بيها عمره'
+            : 'مفيش جهة بتنشر تاريخ تسجيل الدومين ده'}
+        >
           مش متاح
+        </span>
+      );
+    }
+    if (note === 'not_found') {
+      return (
+        <span className="text-[10px] text-[#ff7a7a]" title="الدومين نفسه مش مسجّل في سجل النطاقات — الموقع ساقط">
+          دومين ساقط
         </span>
       );
     }

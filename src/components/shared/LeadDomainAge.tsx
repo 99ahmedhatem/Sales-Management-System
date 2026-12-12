@@ -72,18 +72,27 @@ export function DomainAgeBadge({ row }: { row: DomainAgeRow | undefined }) {
 
   const estimated = row.domain_age_source === 'ssl_first_cert';
   const t = tone(row.domain_registered_at);
+  // التاريخ مكتوب جنب العمر، مش في الـ tooltip بس: «٥ شهور» وحدها سؤال،
+  // و«٥ شهور · 2026-07-15» جواب. والنقطة بتفرّق التقديري عن المضبوط.
   return (
     <span
-      className="inline-flex items-center gap-1 rounded px-1.5 py-[1px] text-[10px] whitespace-nowrap"
-      style={{ color: t.color, backgroundColor: t.bg }}
+      className="inline-flex items-center gap-1 whitespace-nowrap"
       title={
-        (estimated
-          ? 'تقديري: أول شهادة SSL للدومين — السعودية مابتنشرش تاريخ التسجيل'
-          : 'تاريخ تسجيل الدومين') + ` · ${row.domain_registered_at}`
+        estimated
+          ? 'تقديري: أول شهادة SSL للدومين — السعودية مابتنشرش تاريخ تسجيل الدومين، فده تاريخ أول مرة الموقع شغّل HTTPS'
+          : 'تاريخ تسجيل الدومين من سجل النطاقات'
       }
     >
-      {ageLabel(row.domain_registered_at)}
-      {estimated && <span aria-hidden>•</span>}
+      <span
+        className="inline-flex items-center gap-1 rounded px-1.5 py-[1px] text-[10px]"
+        style={{ color: t.color, backgroundColor: t.bg }}
+      >
+        {ageLabel(row.domain_registered_at)}
+        {estimated && <span aria-hidden>•</span>}
+      </span>
+      <span className="text-[10px] text-[#6b6b6b] tabular-nums" dir="ltr">
+        {row.domain_registered_at}
+      </span>
     </span>
   );
 }

@@ -559,6 +559,12 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
         PHONE: row.phone ?? '',
         EMAIL: row.email ?? '',
         WEBSITE: row.website ?? '',
+        // 108: التاريخ والمصدر مع بعض — رقم من غير مصدره مش معلومة كاملة
+        'DOMAIN REGISTERED': row.domain_registered_at ?? '',
+        'DOMAIN AGE SOURCE': row.domain_age_source === 'ssl_first_cert' ? 'تقديري (أول شهادة SSL)'
+          : row.domain_age_source ? 'مضبوط (سجل النطاقات)'
+          : row.domain_note === 'platform_store' ? 'متجر منصة — ملوش دومين'
+          : '',
         // 102: الحسابات بتتصدّر كروابط جاهزة للفتح من الإكسل
         INSTAGRAM: socialMapOf(row).instagram ?? '',
         SNAPCHAT: socialMapOf(row).snapchat ?? '',

@@ -2,19 +2,13 @@ import { useEffect, useState } from 'react';
 import { supabase } from '../../supabaseClient';
 import { useI18n } from '../../i18n/I18nProvider';
 import { Button, Input, Modal, RoleBadge, Select, Table, Td, Tr, useConfirm } from '../ui';
+import { COUNTRY_FILTER_OPTIONS } from '../../lib/countries';
 
-// Stored in the database as the English name in "value"
-export const REGION_OPTIONS = [
-  { value: '', label: 'All Countries' },
-  { value: 'Saudi Arabia', label: 'Saudi Arabia (السعودية)' },
-  { value: 'Oman', label: 'Oman (عمان)' },
-  { value: 'Iraq', label: 'Iraq (العراق)' },
-  { value: 'UAE', label: 'UAE (الإمارات)' },
-  { value: 'Egypt', label: 'Egypt (مصر)' },
-  { value: 'Kuwait', label: 'Kuwait (الكويت)' },
-  { value: 'Qatar', label: 'Qatar (قطر)' },
-  { value: 'Bahrain', label: 'Bahrain (البحرين)' },
-];
+// Stored in the database as the English name in "value".
+// قايمة واحدة في src/lib/countries.ts — لازم تطابق social_country في ميجريشن 106
+export const REGION_OPTIONS = COUNTRY_FILTER_OPTIONS.map((o) =>
+  o.value === '' ? { value: '', label: 'All Countries' } : o,
+);
 
 export const QUALITY_FILTER_OPTIONS = [
   { value: '', label: 'All Quality' },

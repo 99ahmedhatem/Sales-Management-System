@@ -9,6 +9,7 @@ import { EditablePhoneCell } from '../shared/LeadRowControls';
 import { useI18n } from '../../i18n/I18nProvider';
 import { dateLocale } from '../../i18n/locale';
 import { ClientLink, useLeadCard } from '../shared/AppOverlays';
+import { COUNTRY_FILTER_OPTIONS_EN } from '../../lib/countries';
 
 interface LeadRow {
   id: string;
@@ -172,7 +173,7 @@ export default function AdminActivity() {
         <SearchInput value={search} onChange={setSearch} placeholder="Search client, phone, or agent..." />
         <Select value={type} onChange={setType} options={[{ value: '', label: 'All Activity' }, { value: 'call', label: 'Calls' }, { value: 'comment', label: 'Comments' }, { value: 'assignment', label: 'Assignments' }, { value: 'forward', label: 'Forwarded' }]} className="w-44" />
         <Select value={status} onChange={setStatus} options={STATUS_OPTIONS} className="w-40" />
-        <Select value={country} onChange={setCountry} options={[{ value: '', label: 'All Countries' }, { value: 'Saudi Arabia', label: 'Saudi Arabia' }, { value: 'Oman', label: 'Oman' }, { value: 'Iraq', label: 'Iraq' }, { value: 'UAE', label: 'UAE' }, { value: 'Egypt', label: 'Egypt' }]} className="w-40" />
+        <Select value={country} onChange={setCountry} options={COUNTRY_FILTER_OPTIONS_EN} className="w-40" />
         <Select value={leadType} onChange={setLeadType} options={[{ value: '', label: 'All Types' }, { value: 'software', label: 'Software' }, { value: 'salla', label: 'Salla Store' }]} className="w-36" />
         <Select value={quality} onChange={setQuality} options={[{ value: '', label: 'All Quality' }, { value: 'normal', label: 'Normal' }, { value: 'medium', label: 'Medium' }, { value: 'high', label: 'Strong' }]} className="w-36" />
         <Select value={phone} onChange={setPhone} options={[{ value: '', label: 'All Phones' }, { value: 'has', label: 'Has phone' }, { value: 'missing', label: 'No phone' }]} className="w-36" />

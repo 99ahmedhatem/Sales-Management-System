@@ -58,6 +58,7 @@ import { ContactFilterBar, useContactFilters } from "../shared/ContactFilterBar"
 import { ContactCell, ContactState, contactStateFromRow } from "../shared/ContactTracking"
 import WhatsAppButton from "../shared/WhatsAppButton"
 import { LeadReportButton } from "../shared/LeadReportButton"
+import { COUNTRY_FILTER_OPTIONS_EN } from "../../lib/countries"
 import {
   SOCIAL_FILTER_OPTIONS,
   SocialCell,
@@ -83,14 +84,8 @@ const DONE_STATUSES = ["Subscribed", "Converted", "Did Not Subscribe"]
 /** A uuid no row has, for a filter that must match nothing. */
 const NO_ROW_ID = "00000000-0000-0000-0000-000000000000"
 
-const ROLE_REGION_OPTIONS = [
-  { value: "", label: "All Countries" },
-  { value: "Saudi Arabia", label: "Saudi Arabia" },
-  { value: "Oman", label: "Oman" },
-  { value: "Iraq", label: "Iraq" },
-  { value: "UAE", label: "UAE" },
-  { value: "Egypt", label: "Egypt" },
-]
+/** قايمة واحدة في src/lib/countries.ts — لازم تطابق social_country في 106 */
+const ROLE_REGION_OPTIONS = COUNTRY_FILTER_OPTIONS_EN
 
 const ROLE_TYPE_OPTIONS = [
   { value: "", label: "All Types" },

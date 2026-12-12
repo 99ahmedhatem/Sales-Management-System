@@ -475,23 +475,12 @@ export function splitPhones(v: string): { phone: string; extra: string[] } {
   return { phone: unique[0] ?? '', extra: unique.slice(1) };
 }
 
-const COUNTRY_ALIASES: Record<string, string[]> = {
-  'Saudi Arabia': ['saudi arabia', 'saudi', 'ksa', 'sa', 'السعودية', 'السعوديه', 'المملكة العربية السعودية'],
-  Oman: ['oman', 'om', 'omn', 'عمان', 'سلطنة عمان'],
-  Iraq: ['iraq', 'iq', 'irq', 'العراق'],
-  UAE: ['uae', 'ae', 'united arab emirates', 'emirates', 'الامارات', 'الإمارات', 'dubai', 'abu dhabi', 'sharjah', 'ajman', 'fujairah', 'rak', 'ras al khaimah', 'دبي', 'ابوظبي', 'أبوظبي', 'الشارقة'],
-  Egypt: ['egypt', 'eg', 'مصر'],
-};
-
-/** "ksa", "KSA", "السعودية" … → "Saudi Arabia". Unknown values are kept as written. */
-export function normalizeCountry(value: string): string {
-  const key = value.trim().toLowerCase();
-  if (!key) return '';
-  for (const [country, aliases] of Object.entries(COUNTRY_ALIASES)) {
-    if (aliases.includes(key)) return country;
-  }
-  return value.trim();
-}
+// الدول وأسماؤها البديلة بقت في src/lib/countries.ts — قايمة واحدة
+// بتخدم الاستيراد والفلاتر مع بعض، عشان مايحصلش انحراف بينهم.
+// ⚠ لازم import مع re-export: `export { x } from` بيمرّر برا بس
+// ومابيجيبش الاسم للنطاق المحلي، والملف نفسه بينده normalizeCountry جوه.
+import { normalizeCountry } from './countries';
+export { normalizeCountry };
 
 export function parseCustomerNumber(value: string): number | undefined {
   const parsed = Number(value.replace(/[,\s]/g, ''));

@@ -70,6 +70,10 @@ export interface Lead {
    * instagram · snapchat · tiktok · twitter، والقيمة رابط مطبّع من الداتابيز.
    * ⚠ فيه Lead تاني في data/mockData.ts — أي حقل جديد لازم يتضاف في الاتنين.
    */
+  /** 108: عمر الدومين — بيتقرا من WHOIS/RDAP، أو تقديري من أول شهادة SSL للدومين السعودي */
+  domainRegisteredAt?: string | null
+  domainAgeSource?: string | null
+  domainNote?: string | null
   social?: Record<string, string>
 
   socialCount?: number

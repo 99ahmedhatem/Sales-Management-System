@@ -59,6 +59,7 @@ import { ContactCell, ContactState, contactStateFromRow } from "../shared/Contac
 import WhatsAppButton from "../shared/WhatsAppButton"
 import { LeadReportButton } from "../shared/LeadReportButton"
 import { COUNTRY_FILTER_OPTIONS_EN } from "../../lib/countries"
+import { DOMAIN_AGE_COLUMNS, DOMAIN_AGE_FILTER_OPTIONS, DomainAgeBadge, applyDomainAgeFilter } from "../shared/LeadDomainAge"
 import {
   SOCIAL_FILTER_OPTIONS,
   SocialCell,
@@ -76,6 +77,8 @@ const QUEUE_COLUMNS =
   "id, customer_number, website, website_status, website_status_source, phone_source, quantity, client_code, name, phone, company, region, source, is_salla_store, data_quality, status, assigned_to, notes, callback_date, free_trial_end_date, needs_meeting, created_at, updated_at, " +
   // 102: حسابات السوشيال — لازم تتجاب مع الصف عشان الخانة والفلتر يشتغلو
   SOCIAL_COLUMNS + ", " +
+  // 108: عمر الدومين — لازم يتجاب مع الصف عشان الشارة والفلتر يشتغلو
+  DOMAIN_AGE_COLUMNS + ", " +
   CONTACT_COLUMNS
 
 /** The three closing statuses: a client with one of them has left the active queue. */
@@ -196,6 +199,8 @@ export default function TelesalesDashboard({ userId, role = "telesales" }: Props
   const [phoneFilter, setPhoneFilter] = useState("")
   const [needsMeetingFilter, setNeedsMeetingFilter] = useState("")
   const [socialFilter, setSocialFilter] = useState("")
+  // 108: عمر الدومين — الفلتر في الداتابيز
+  const [domainAgeFilter, setDomainAgeFilter] = useState("")
   /** 102: العميل المفتوح له مودال حسابات السوشيال */
   const [socialLead, setSocialLead] = useState<TelesalesLead | null>(null)
   // "تواصلت" marks (070)
@@ -235,6 +240,7 @@ export default function TelesalesDashboard({ userId, role = "telesales" }: Props
     if (phoneFilter === "missing") q = q.is("phone", null)
     if (needsMeetingFilter) q = q.eq("needs_meeting", true)
     q = applySocialFilter(q, socialFilter)
+    q = applyDomainAgeFilter(q, domainAgeFilter)
     if (myContactIds) {
       // No marks at all: "contacted" matches nothing, "not contacted" matches everything.
       if (contactFilter === "yes") q = q.in("id", myContactIds.length ? myContactIds : [NO_ROW_ID])
@@ -259,6 +265,7 @@ export default function TelesalesDashboard({ userId, role = "telesales" }: Props
     phoneFilter,
     needsMeetingFilter,
     socialFilter,
+    domainAgeFilter,
     contactFilter,
     tab,
     contactF.key,
@@ -367,6 +374,9 @@ export default function TelesalesDashboard({ userId, role = "telesales" }: Props
             customerNumber: row.customer_number ?? undefined,
 
             website: row.website ?? undefined,
+            domainRegisteredAt: row.domain_registered_at ?? null,
+            domainAgeSource: row.domain_age_source ?? null,
+            domainNote: row.domain_note ?? null,
 
             social: socialMapOf(row),
 
@@ -1132,6 +1142,12 @@ export default function TelesalesDashboard({ userId, role = "telesales" }: Props
           className="w-44"
         />
         <Select
+          value={domainAgeFilter}
+          onChange={setDomainAgeFilter}
+          options={DOMAIN_AGE_FILTER_OPTIONS}
+          className="w-44"
+        />
+        <Select
           value={socialFilter}
           onChange={setSocialFilter}
           options={SOCIAL_FILTER_OPTIONS}
@@ -1282,10 +1298,19 @@ export default function TelesalesDashboard({ userId, role = "telesales" }: Props
                 />
               </Td>
               <Td>
-                <WebsiteLink
-                  url={lead.website}
-                  className="text-[#a0a0a0] text-xs truncate max-w-40 inline-block"
-                />
+                <div className="flex flex-col gap-0.5 items-start">
+                  <WebsiteLink
+                    url={lead.website}
+                    className="text-[#a0a0a0] text-xs truncate max-w-40 inline-block"
+                  />
+                  <DomainAgeBadge
+                    row={{
+                      domain_registered_at: lead.domainRegisteredAt,
+                      domain_age_source: lead.domainAgeSource,
+                      domain_note: lead.domainNote,
+                    }}
+                  />
+                </div>
               </Td>
               <Td>
                 <WebsiteStatusToggle

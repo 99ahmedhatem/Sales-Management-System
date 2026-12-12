@@ -85,6 +85,10 @@ export interface Lead {
    * Keys: instagram · snapchat · tiktok · twitter. Values are normalized links
    * built in the database (`social_url`), never in the browser.
    */
+  /** 108: عمر الدومين — بيتقرا من WHOIS/RDAP، أو تقديري من أول شهادة SSL للدومين السعودي */
+  domainRegisteredAt?: string | null;
+  domainAgeSource?: string | null;
+  domainNote?: string | null;
   social?: Record<string, string>;
   socialCount?: number;
   /** 070: latest "تواصلت" mark on the client, and who made it */

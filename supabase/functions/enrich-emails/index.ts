@@ -4,7 +4,6 @@
 // الصفحات الضخمة بتوقّع الـ worker بـ WORKER_RESOURCE_LIMIT لو الدفعة كبيرة.
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!
 const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
-const SECRET = Deno.env.get('ENRICH_SECRET') ?? ''
 
 const MAX_BYTES = 600_000   // سقف صارم لحجم الصفحة عشان الذاكرة
 
@@ -82,10 +81,27 @@ async function fetchPage(url: string, ms: number): Promise<string | null> {
   } catch { return null } finally { clearTimeout(t) }
 }
 
+// ⚠ التحقق من السر بقى عن طريق الداتابيز (الـ Vault)، مش متغيّر بيئة:
+// السر القديم كان مكتوب في جسم دالة SQL، و pg_proc مقروء لأي حساب مسجّل —
+// يعني أي مندوب كان يقدر يقراه ويشغّل الدالة. شوف ميجريشن 110.
+// وبيرفض أول حاجة لو مفيش سر (fail closed) — الشرط القديم `if (SECRET && ...)`
+// كان بيتخطى التحقق كله لو متغيّر البيئة فاضي، فالدالة تبقى مفتوحة لأي حد.
+async function secretOk(req: Request): Promise<boolean> {
+  const given = req.headers.get('x-enrich-secret') ?? ''
+  if (!given) return false
+  try {
+    const r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/enrich_secret_ok`, {
+      method: 'POST',
+      headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ p: given }),
+    })
+    if (!r.ok) return false
+    return (await r.json()) === true
+  } catch { return false }
+}
+
 Deno.serve(async (req) => {
-  if (SECRET && req.headers.get('x-enrich-secret') !== SECRET) {
-    return new Response('forbidden', { status: 403 })
-  }
+  if (!(await secretOk(req))) return new Response('forbidden', { status: 403 })
   const url = new URL(req.url)
   const batch = Math.min(Number(url.searchParams.get('batch') ?? '10'), 20)
   const onlyB2b = url.searchParams.get('all') !== '1'

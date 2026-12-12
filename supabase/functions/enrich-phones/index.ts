@@ -1,5 +1,5 @@
 // enrich-phones: يجيب أرقام الهواتف من مواقع العملاء اللي ملهمش رقم (tel / whatsapp / JSON-LD / نص الصفحة).
-// POST مع header x-enrich-secret = ENRICH_SECRET. body اختياري: { batch, lead_id, dry_run }
+// POST مع header x-enrich-secret (بيتأكد منه من الـ Vault — ميجريشن 110). body اختياري: { batch, lead_id, dry_run }
 import { createClient } from 'npm:@supabase/supabase-js@2'
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'content-type, x-enrich-secret', 'Access-Control-Allow-Methods': 'POST, OPTIONS' }
@@ -83,11 +83,33 @@ async function pool<T, R>(items: T[], n: number, fn: (x: T) => Promise<R>): Prom
   return out
 }
 
+// ⚠ التحقق من السر بقى عن طريق الداتابيز (الـ Vault)، مش متغيّر بيئة:
+// السر القديم كان مكتوب في جسم دالة SQL، و pg_proc مقروء لأي حساب مسجّل —
+// يعني أي مندوب كان يقدر يقراه ويشغّل الدالة. شوف ميجريشن 110.
+// وبيرفض أول حاجة لو مفيش سر (fail closed) — الشرط القديم كان بيتخطى
+// التحقق كله لو متغيّر البيئة فاضي.
+async function secretOk(req: Request): Promise<boolean> {
+  const given = req.headers.get('x-enrich-secret') ?? ''
+  if (!given) return false
+  try {
+    const r = await fetch(`${Deno.env.get('SUPABASE_URL')}/rest/v1/rpc/enrich_secret_ok`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
+        Authorization: `Bearer ${Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!}`,
+      },
+      body: JSON.stringify({ p: given }),
+    })
+    if (!r.ok) return false
+    return (await r.json()) === true
+  } catch { return false }
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors })
   if (req.method !== 'POST') return json(405, { error: 'Method not allowed' })
-  const secret = Deno.env.get('ENRICH_SECRET')
-  if (!secret || req.headers.get('x-enrich-secret') !== secret) return json(401, { error: 'unauthorized' })
+  if (!(await secretOk(req))) return json(401, { error: 'unauthorized' })
 
   const service = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } })
   let body: { batch?: number; lead_id?: string; dry_run?: boolean } = {}

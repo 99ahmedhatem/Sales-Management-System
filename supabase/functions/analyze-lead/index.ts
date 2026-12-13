@@ -206,13 +206,18 @@ function strList(v: unknown, max = 8): string[] {
   return Array.isArray(v) ? v.map(x => str(x, 400)).filter(Boolean).slice(0, max) : []
 }
 
-/** قايمة {عنوان، تفصيل}. بنقبل برضه سطر نصي لوحده عشان ما نخسرش محتوى. */
-function pairList(v: unknown, max = 8): { title: string; detail: string }[] {
+/**
+ * قايمة {عنوان، تفصيل، حل}. بنقبل برضه سطر نصي لوحده عشان ما نخسرش محتوى.
+ *
+ * `fix` اتضافت مع شكل التقرير الجديد (المشكلة وحلّها في بلوك واحد). لو
+ * الموديل ما رجّعهاش، البلوك بيتعرض من غير سطر الحل — ما بنخترعش حل.
+ */
+function pairList(v: unknown, max = 8): { title: string; detail: string; fix: string }[] {
   if (!Array.isArray(v)) return []
   return v.map(item => {
-    if (typeof item === 'string') return { title: '', detail: str(item, 500) }
+    if (typeof item === 'string') return { title: '', detail: str(item, 500), fix: '' }
     const o = (item ?? {}) as Record<string, unknown>
-    return { title: str(o.title, 120), detail: str(o.detail, 500) }
+    return { title: str(o.title, 120), detail: str(o.detail, 500), fix: str(o.fix, 400) }
   }).filter(x => x.title || x.detail).slice(0, max)
 }
 
@@ -251,8 +256,8 @@ function parseReport(raw: string): Record<string, unknown> | null {
 function renderMarkdown(r: Record<string, unknown>): string {
   const works = r.works as string[]
   const fails = r.fails as string[]
-  const issues = r.issues as { title: string; detail: string }[]
-  const recs = r.recommendations as { title: string; detail: string }[]
+  const issues = r.issues as { title: string; detail: string; fix: string }[]
+  const recs = r.recommendations as { title: string; detail: string; fix: string }[]
   const questions = r.questions as string[]
   const parts: string[] = []
 
@@ -264,8 +269,8 @@ function renderMarkdown(r: Record<string, unknown>): string {
   if (r.speed) parts.push(`## سرعة الموقع\n${r.speed}`)
   if (r.verdict) parts.push(`## الخلاصة\n${r.verdict}`)
   if (issues.length) {
-    parts.push(`## مشاكل تقنية يجب إصلاحها\n${issues
-      .map(i => `- ${i.title ? `**${i.title}:** ` : ''}${i.detail}`).join('\n')}`)
+    parts.push(`## المشاكل اللي لقيناها\n${issues
+      .map(i => `- ${i.title ? `**${i.title}:** ` : ''}${i.detail}${i.fix ? `\n  **الحل:** ${i.fix}` : ''}`).join('\n')}`)
   }
   if (recs.length) {
     parts.push(`## التوصيات — بالأولوية\n${recs
@@ -919,7 +924,7 @@ Deno.serve(async (req) => {
   "site": "فقرة تحليل الموقع ككل ومشاكله.",
   "speed": "فقرة تحليل سرعة الموقع بالأرقام اللي في البيانات.",
   "verdict": "فقرة الخلاصة: وش السقف الحالي للنمو، ووش اللي لو انعمل بيفكّه.",
-  "issues": [{ "title": "اسم المشكلة التقنية", "detail": "شرح بالأرقام اللي في البيانات" }],
+  "issues": [{ "title": "اسم المشكلة", "detail": "شرح بالأرقام اللي في البيانات", "fix": "وش بنسوي إحنا عشان نحلّها — جملة أو جملتين" }],
   "recommendations": [{ "title": "التوصية في كلمتين أو ثلاث", "detail": "ليش، في سطر أو سطرين" }],
   "questions": ["٣ لـ ٤ أسئلة يسألها السيلز في المكالمة، مبنية على البيانات هذي بالذات"]
 }
@@ -928,8 +933,11 @@ Deno.serve(async (req) => {
 - "seo": فهرسة (robots/sitemap/noindex/canonical)، العناوين، وصف الصفحة، Schema، وجاهزية الجوال. قول الزين والناقص بالأرقام.
 - "speed": زمن أول بايت، حجم الصفحة، الضغط، واللي موجود في البيانات بس. اربط كل رقم بأثره على الزائر.
 - "site": الصفحات الداخلية في pages، التحويل من http لـ https، هل الرابط الغلط يرجّع 404 ولا 200، حجم الـ sitemap، وrobots.
-- "issues": ٣ لـ ٥ مشاكل تقنية محدّدة **بأرقام من البيانات**.
-- "recommendations": ٤ لـ ٦ توصيات مرتّبة بالأولوية، الأهم أول.
+- "issues": ٤ لـ ٦ مشاكل محدّدة **بأرقام من البيانات**، وكل وحدة **لازم** معاها "fix".
+- "fix": مكتوبة بصيغة «إحنا بنسوي كذا» — شغل انطلاق هتعمله، مو نصيحة عامة للعميل.
+  مثال صح: «نكتب عنوان ووصف لكل صفحة مهمة بالكلمات اللي الزبون يبحث فيها». مثال غلط: «يجب تحسين العناوين».
+  ممنوع تحط في "fix" سعر، ولا مدة بالأيام أو الشهور، ولا اسم باقة — الأسعار والمدد شغل المندوب في المكالمة.
+- "recommendations": ٤ لـ ٦ خطوات تنفيذ مرتّبة بالأولوية، الأهم أول — دي خطة الشغل، مو تكرار للمشاكل.
 
 قواعد مهمة جدًا:
 - اعتمد على البيانات الموجودة تحت **بس**. أي شي مو موجود في البيانات **ما تتكلم عنه خالص** — لا بالإيجاب ولا بالسلب.

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '../../supabaseClient';
 import { useI18n } from '../../i18n/I18nProvider';
 import { Button, Modal } from '../ui';
-import { printReportPdf, ReportSections } from '../../lib/reportPdf';
+import { printReportPdf, PackagePrice, ReportSections } from '../../lib/reportPdf';
 
 export interface ReportLead {
   id: string;
@@ -118,10 +118,26 @@ export function LeadReportBody({ lead }: { lead: ReportLead }) {
 
   // ⚠ زرارين مش زرار: نسخة العميل من غير أسئلة المكالمة، ونسخة الفريق بيها.
   // خيار واحد بـ checkbox كان هيخلّي التسريب غلطة ضغطة، والورقة دي بتروح للعميل.
-  const savePdf = (audience: 'client' | 'team') => {
+  // ⚠ الباقات بتتجاب **لنسخة الفريق بس**، ومرة واحدة في عمر المودال.
+  // `list_packages()` هي اللي بتقرر مين يشوف إيه: باقات المدير المحدودة،
+  // و`min_price_sar` بترجع null من غير صلاحية `packages.view_min_price` —
+  // فما بنفلترش هنا خالص، بناخد اللي بترجّعه زي ما هو.
+  const packagesRef = useRef<PackagePrice[] | null>(null);
+  const loadPackages = async (): Promise<PackagePrice[]> => {
+    if (packagesRef.current) return packagesRef.current;
+    const { data, error } = await supabase.rpc('list_packages');
+    // قسم الأسعار ناقص أهون من إن الورقة ما تطلعش خالص — بنكمّل من غيره.
+    if (error) { setErr(error.message); return []; }
+    packagesRef.current = (data ?? []) as PackagePrice[];
+    return packagesRef.current;
+  };
+
+  const savePdf = async (audience: 'client' | 'team') => {
     if (!report) return;
+    const packages = audience === 'team' ? await loadPackages() : null;
     const ok = printReportPdf({
       audience,
+      packages,
       clientName: lead.name ?? '—',
       clientCode: lead.clientCode,
       phone: lead.phone,
@@ -151,10 +167,10 @@ export function LeadReportBody({ lead }: { lead: ReportLead }) {
         <div className="flex flex-wrap items-center gap-2">
           {report?.status === 'done' && (
             <>
-              <Button size="sm" variant="secondary" onClick={() => savePdf('client')}>
+              <Button size="sm" variant="secondary" onClick={() => { void savePdf('client'); }}>
                 {t('PDF for the client')}
               </Button>
-              <Button size="sm" variant="secondary" onClick={() => savePdf('team')}>
+              <Button size="sm" variant="secondary" onClick={() => { void savePdf('team'); }}>
                 {t('PDF for the team')}
               </Button>
             </>

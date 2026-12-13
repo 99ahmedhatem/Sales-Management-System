@@ -29,9 +29,33 @@ export interface ReportSections {
   site?: string;
   speed?: string;
   verdict?: string;
-  issues?: { title?: string; detail?: string }[];
+  /**
+   * كل مشكلة ومعاها حلّها في نفس البلوك. `fix` اتضافت بعد ما أحمد اعتمد شكل
+   * تقرير عنان السماء: العميل بيقرا المشكلة والحل جنب بعض، فما يحسّش إن
+   * الورقة بتعدّد عيوبه وبس. التقارير القديمة مفيهاش `fix` — بتتعرض من
+   * غير سطر الحل عادي.
+   */
+  issues?: { title?: string; detail?: string; fix?: string }[];
   recommendations?: { title?: string; detail?: string }[];
   questions?: string[];
+}
+
+/**
+ * باقة من `list_packages()` — بتتعرض في قسم التكلفة.
+ *
+ * ⚠ قرار أحمد: القسم ده **لنسخة الفريق بس**. السعر بيتقال في المكالمة بعد ما
+ * المندوب يفهم احتياج العميل؛ ورقة فيها كل الباقات بتتبعت للعميل بتخلّيه
+ * يقارن أرقام لوحده قبل ما حد يشرح له. و`min_price_sar` بيرجع null من
+ * الداتابيز لو اليوزر مالوش صلاحية `packages.view_min_price` — فالداتابيز
+ * هي اللي بتقرر مين يشوف أقل سعر، مش الورقة دي.
+ */
+export interface PackagePrice {
+  id?: string;
+  name?: string;
+  description?: string | null;
+  duration_months?: number | null;
+  price_sar?: number | string | null;
+  min_price_sar?: number | string | null;
 }
 
 export interface ReportPdfInput {
@@ -56,6 +80,8 @@ export interface ReportPdfInput {
    * المكلف هنا هو التسريب مش النقص، والافتراضي لازم يكون الآمن.
    */
   audience?: 'client' | 'team';
+  /** باقات انطلاق لقسم التكلفة. بتتجاهل تمامًا لو `audience` مش 'team'. */
+  packages?: PackagePrice[] | null;
 }
 
 /* ألوان الورقة. جسم أبيض وبلوكات غامقة — نفس تقسيم التقرير اللي أحمد اعتمده.
@@ -544,14 +570,29 @@ function diagnosisHtml(works: string[], fails: string[]): string {
   </div>`;
 }
 
-function issuesHtml(issues: { title?: string; detail?: string }[]): string {
+/**
+ * المشاكل: كل واحدة بلوك فيه رقم في دايرة، العنوان، الشرح، وتحتها سطر «الحل».
+ *
+ * ⚠ الشكل ده مقصود: المشكلة من غير حلّها جنبها بتخلّي الورقة قايمة عيوب.
+ * لو `fix` مش موجودة (تقرير قديم) بيتعرض البلوك من غير سطر الحل — مش
+ * بنخترع حل، ومش بنخفي المشكلة.
+ */
+function issuesHtml(issues: { title?: string; detail?: string; fix?: string }[]): string {
   if (!issues.length) return '';
-  return `<ul class="issues">${issues
-    .map(i => `<li>${i.title ? `<b>${esc(i.title)}:</b> ` : ''}${inline(i.detail ?? '')}</li>`)
-    .join('')}</ul>`;
+  return `<div class="issues">${issues
+    .map((i, n) => `<div class="issue">
+      <div class="issue-n">${(n + 1).toLocaleString(LATIN_DIGITS)}</div>
+      <div class="issue-body">
+        ${i.title ? `<h3>${esc(i.title)}</h3>` : ''}
+        ${i.detail ? `<p class="issue-what">${inline(i.detail)}</p>` : ''}
+        ${i.fix ? `<p class="issue-fix"><span>الحل</span> ${inline(i.fix)}</p>` : ''}
+      </div>
+    </div>`)
+    .join('')}</div>`;
 }
 
-function recommendationsHtml(recs: { title?: string; detail?: string }[]): string {
+/** خطة التنفيذ: نفس بيانات `recommendations` بترتيب مرقّم وعنوان بارز. */
+function planHtml(recs: { title?: string; detail?: string }[]): string {
   if (!recs.length) return '';
   return `<ol class="recs">${recs
     .map((r, n) => `<li>
@@ -559,6 +600,61 @@ function recommendationsHtml(recs: { title?: string; detail?: string }[]): strin
         <span class="rec-body">${r.title ? `<strong>${esc(r.title)}.</strong> ` : ''}${inline(r.detail ?? '')}</span>
       </li>`)
     .join('')}</ol>`;
+}
+
+const SAR = (value: number | string | null | undefined): string => {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n.toLocaleString(LATIN_DIGITS, { maximumFractionDigits: 0 }) : '—';
+};
+
+/**
+ * جدول الباقات — نسخة الفريق بس (شوف PackagePrice). الأسعار بتيجي من
+ * `list_packages()` زي ما هي: مفيش حساب ولا خصم ولا تقريب هنا، عشان الرقم
+ * اللي المندوب يقوله في المكالمة يبقى هو نفسه اللي في شاشة الباقات.
+ */
+function pricingTable(packages: PackagePrice[]): string {
+  const rows = packages.filter(p => p && p.name && Number(p.price_sar) > 0);
+  if (!rows.length) return '';
+  const hasMin = rows.some(p => Number(p.min_price_sar) > 0);
+  return `<div class="internal">للاستخدام الداخلي — مو للإرسال للعميل</div>
+  <table class="grid price">
+    <thead><tr>
+      <th>الباقة</th><th>المدة</th><th>السعر</th>${hasMin ? '<th>أقل سعر</th>' : ''}
+    </tr></thead>
+    <tbody>${rows.map(p => {
+      const months = Number(p.duration_months ?? 0);
+      return `<tr>
+        <td><span class="t-name">${esc(p.name)}</span>${p.description ? `<div class="t-link">${esc(p.description)}</div>` : ''}</td>
+        <td>${months > 0 ? `${months.toLocaleString(LATIN_DIGITS)} ${months === 1 ? 'شهر' : 'شهور'}` : '—'}</td>
+        <td class="p-sar">${SAR(p.price_sar)}</td>
+        ${hasMin ? `<td class="p-min">${SAR(p.min_price_sar)}</td>` : ''}
+      </tr>`;
+    }).join('')}</tbody>
+  </table>
+  <p class="after-table">الأسعار بالريال السعودي كما هي في شاشة الباقات. أي سعر تحت «أقل سعر» يحتاج موافقة.</p>`;
+}
+
+/**
+ * «كيف قرينا الموقع»: القسم اللي بيقول للعميل إن كل رقم في الورقة مقروء من
+ * موقعه مش مقدَّر — ويقول كمان **اللي ما قريناهوش**. ده اللي بيخلّي الورقة
+ * تتحمّل المراجعة: عميلة ردّت قبل كده «في أخطاء بالتقرير» لما ادّعينا نقص
+ * حاجة ما شفناهاش.
+ */
+function methodHtml(readScope: string, when: string): string {
+  return `<p>كل رقم في هذا التقرير مقروء آليًا من ${esc(readScope)} بتاريخ ${esc(when)} — مو تقدير ولا متوسّط سوق.
+  قرينا الصفحة نفسها بمسارها زي ما هي، وقِسنا التهيئة التقنية والسرعة والصور والروابط والحضور على المنصات من الصفحة مباشرة.</p>
+  <p class="note">ما قِسنا أرقام الزيارات ولا مصادرها، لأنها تحتاج صلاحية دخول على أدوات القياس عندكم —
+  وما نكتب رقم ما قِسناه. ووجود بكسل تتبّع معناه إن الأداة مركّبة، مو دليل على حملة شغّالة الحين.
+  القراءة قابلة للتغيّر مع أي تحديث على الموقع.</p>`;
+}
+
+/** بلوك الختام — اللوجو وسطر دعوة. بيقفل الورقة بدل ما تنتهي على جدول. */
+function closingBlock(): string {
+  return `<div class="cta">
+    <img src="${INTILLAQ_LOGO_DATA_URI}" alt="intillaq">
+    <h3>جاهزين نبدأ معكم</h3>
+    <p>أي ملاحظة في التقرير تبون تفاصيلها، نشرحها لكم على الموقع مباشرة ونوريكم وين بالضبط.</p>
+  </div>`;
 }
 
 /**
@@ -656,42 +752,50 @@ function documentHtml(input: ReportPdfInput): string {
 
   const provenance = `<p class="note">ملاحظة: كل الأرقام أعلاه مقروءة آليًا من ${readScope} بتاريخ ${esc(when)}، وقابلة للتغيّر. وجود بكسل تتبع معناه إن الأداة مركّبة — مو دليل على حملة شغّالة الحين.</p>`;
 
+  // الترتيب ده هو اللي أحمد اعتمده (تقرير عنان السماء، ديسمبر ٢٠٢٦):
+  // الكلام الأول — خلاصة، اللي شغّال، المشاكل بحلّها، الخطة — وبعدين الأرقام
+  // كدليل. الترتيب القديم كان بيبدأ بجداول القراءات التقنية، فالعميل يقابل
+  // جدول قبل ما يعرف ليه بنكلّمه أصلاً.
+  //
+  // ⚠ الأرقام بتتحسب من ترتيب الأقسام الظاهرة فعلاً، مش ثابتة في النداء:
+  // `section()` بترجّع نص فاضي لو المحتوى فاضي، فرقم ثابت كان بيسيب فجوة
+  // (٠١ ثم ٠٣) في أي تقرير ناقص قسم.
+  const parts: [string, string, string, string][] = [
+    ['SUMMARY', 'الملخّص التنفيذي',
+      r?.summary ? `<div class="callout">${inline(r.summary)}</div>` : '', 'التنفيذي'],
+    ['WORKING', 'اللي شغّال واللي ما يشتغل',
+      diagnosisHtml(works, fails)
+      + (r?.verdict ? `<div class="verdict">${inline(r.verdict)}<span class="verdict-tag">— الخلاصة</span></div>` : ''),
+      'ما يشتغل'],
+    ['ISSUES', 'المشاكل اللي لقيناها', issuesHtml(r?.issues ?? []), 'لقيناها'],
+    ['PLAN', 'خطة التنفيذ', planHtml(r?.recommendations ?? []), 'التنفيذ'],
+    ['TECHNICAL', 'القراءات التقنية',
+      platformsTable(input.facts) + technicalTable(input.facts) + trustTable(input.facts)
+      + (r?.seo ? `<p class="after-table">${inline(r.seo)}</p>` : '')
+      + (r?.site ? `<p class="after-table">${inline(r.site)}</p>` : '')
+      + pagesTable(input.facts) + siteChecksTable(input.facts), 'التقنية'],
+    ['SPEED', 'سرعة الموقع', (r?.speed ? `<p>${inline(r.speed)}</p>` : '')
+      + speedChart(input.facts) + imagesChart(input.facts) + speedTable(input.facts), 'الموقع'],
+    ['PRICING', 'الباقات والأسعار',
+      forTeam ? pricingTable(input.packages ?? []) : '', 'والأسعار'],
+    ['CALL', 'أسئلة المكالمة',
+      forTeam && (r?.questions ?? []).length
+        ? `<div class="internal">للاستخدام الداخلي — مو للإرسال للعميل</div>
+           <ul class="qs">${(r?.questions ?? []).map(q => `<li>${inline(q)}</li>`).join('')}</ul>`
+        : '', 'المكالمة'],
+    ['METHOD', 'كيف قرينا الموقع', methodHtml(readScope, when), 'قرينا الموقع'],
+  ];
+  let n = 0;
+  const numbered = parts
+    .map(([latin, title, content, accent]) => (content ? section(++n, latin, title, content, accent) : ''))
+    .join('\n');
+
   const body = hasSections
     ? `
       ${unreadableNotice(input.facts, true)}
       ${renderLimitedNotice(input.facts)}
-
-      ${r?.summary ? section(1, 'SUMMARY', 'الملخّص التنفيذي', `<div class="callout">${inline(r.summary)}</div>`, 'التنفيذي') : ''}
-
-      ${section(2, 'PRESENCE', 'الحضور على المنصات', platformsTable(input.facts), 'المنصات')}
-
-      ${section(3, 'TECHNICAL', 'القراءات التقنية',
-        technicalTable(input.facts) + trustTable(input.facts)
-        + (r?.seo ? `<p class="after-table">${inline(r.seo)}</p>` : '')
-        + (r?.site ? `<p class="after-table">${inline(r.site)}</p>` : '')
-        + pagesTable(input.facts) + siteChecksTable(input.facts), 'التقنية')}
-
-      ${section(4, 'SPEED', 'سرعة الموقع', (r?.speed ? `<p>${inline(r.speed)}</p>` : '')
-        + speedChart(input.facts) + imagesChart(input.facts) + speedTable(input.facts), 'الموقع')}
-
-      ${section(5, 'DIAGNOSIS', 'اللي شغّال واللي ما يشتغل', diagnosisHtml(works, fails), 'ما يشتغل')}
-
-      ${r?.verdict ? `<div class="verdict">${inline(r.verdict)}<span class="verdict-tag">— الخلاصة</span></div>` : ''}
-
-      ${section(6, 'ISSUES', 'مشاكل تقنية يجب إصلاحها', issuesHtml(r?.issues ?? []), 'يجب إصلاحها')}
-
-      ${section(7, 'ACTIONS', 'التوصيات بالأولوية', recommendationsHtml(r?.recommendations ?? []), 'بالأولوية')}
-
-      <div class="tail">
-        ${input.audience === 'team'
-          ? section(8, 'CALL', 'أسئلة المكالمة',
-              (r?.questions ?? []).length
-                ? `<div class="internal">للاستخدام الداخلي — مو للإرسال للعميل</div>
-                   <ul class="qs">${(r?.questions ?? []).map(q => `<li>${inline(q)}</li>`).join('')}</ul>`
-                : '', 'المكالمة')
-          : ''}
-        ${provenance}
-      </div>
+      ${numbered}
+      <div class="tail">${closingBlock()}</div>
     `
     : `
       ${unreadableNotice(input.facts)}
@@ -865,9 +969,38 @@ function documentHtml(input: ReportPdfInput): string {
   .col ul { margin: 0; padding-inline-start: 16px; font-size: 9.5pt; }
   .col li { margin-bottom: 6px; }
 
-  ul.issues { margin: 0; padding: 0; list-style: none; }
-  ul.issues li { margin-bottom: 8px; font-size: 9.5pt; }
-  ul.issues b { color: ${BAD}; }
+  /* ── المشاكل: رقم في دايرة، العنوان، الشرح، وسطر الحل تحتها ──────────
+     ⚠ كل بلوك ممنوع يتقطع بين صفحتين: مشكلة في آخر ورقة وحلّها في اللي
+     بعدها بتتقرا كإننا سيبنا المشكلة من غير حل. */
+  .issues { margin: 4px 0 0; }
+  .issue { display: flex; gap: 12px; margin-bottom: 14px; }
+  .issue-n {
+    flex: none; width: 24px; height: 24px; border: 1px solid ${BRAND}; color: ${BRAND};
+    border-radius: 50%; font-size: 9.5pt; font-weight: 700;
+    display: flex; align-items: center; justify-content: center; margin-top: 2px;
+  }
+  .issue-body { flex: 1; }
+  .issue-body h3 { font-size: 11pt; font-weight: 600; color: #fff; margin: 0 0 3px; line-height: 1.5; }
+  .issue-what { font-size: 9.5pt; color: ${MUTED}; margin: 0 0 6px; }
+  .issue-fix {
+    font-size: 9.5pt; color: ${INK}; background: ${SURFACE};
+    border-radius: 4px; padding: 9px 12px; margin: 0;
+  }
+  .issue-fix span { color: ${BRAND}; font-weight: 700; margin-inline-end: 8px; }
+
+  /* ── جدول الأسعار (نسخة الفريق) ───────────────────────────────────── */
+  table.price td.p-sar { color: ${BRAND}; font-weight: 700; white-space: nowrap; font-size: 10.5pt; }
+  table.price td.p-min { color: ${MUTED}; white-space: nowrap; }
+
+  /* ── بلوك الختام ──────────────────────────────────────────────────── */
+  .cta {
+    margin-top: 22px; text-align: center; border: 1px solid ${LINE}; border-radius: 6px;
+    padding: 26px 20px; background: ${SURFACE} radial-gradient(100% 120% at 50% 0%, ${ACCENT_SOFT} 0%, transparent 65%);
+  }
+  .cta img { height: 26px; width: auto; margin-bottom: 12px; }
+  .cta h3 { font-size: 13pt; color: #fff; font-weight: 600; margin: 0 0 6px; }
+  .cta p { font-size: 9.5pt; color: ${MUTED}; max-width: 110mm; margin: 0 auto; }
+
   ul.qs { margin: 0; padding-inline-start: 18px; font-size: 9.5pt; }
   ul.qs li { margin-bottom: 5px; }
   li::marker { color: ${ACCENT}; }
@@ -929,7 +1062,7 @@ function documentHtml(input: ReportPdfInput): string {
 
   .tail { page-break-inside: avoid; break-inside: avoid; }
   h2, .sec { page-break-after: avoid; break-after: avoid; }
-  .cols, .callout, .verdict, ol.recs li, .chips { page-break-inside: avoid; break-inside: avoid; }
+  .cols, .callout, .verdict, ol.recs li, .chips, .issue, .cta { page-break-inside: avoid; break-inside: avoid; }
   /* ⚠ لازم تتحدد بـ .page: جدول الورقة الخارجي صفه الوحيد شايل المحتوى كله،
      ولو منعنا قطع الصف فيه التقرير هيحاول يتحشر في صفحة واحدة. والجدول
      الداخلي مسموح يتقسم والممنوع قطع الصف — منع قطع الجدول كان بينقل جدول
@@ -946,8 +1079,8 @@ function documentHtml(input: ReportPdfInput): string {
   <div class="cover-eyebrow"><i></i>تقرير فحص الموقع · قراءة آلية مباشرة<i></i></div>
   <h1>تحليل موقع <span>${esc(shortName)}</span></h1>
   <p class="cover-lede">
-    قراءة مباشرة من ${esc(readScope)} — المنصة، التهيئة التقنية، السرعة،
-    والحضور على المنصات — وفي آخرها التوصيات بالأولوية.
+    قرينا ${esc(readScope)} وطلعنا بتقرير واضح: وش شغّال، وش اللي يحتاج ترتيب،
+    وكيف نعالجه — وكل رقم فيه مقروء من الموقع مباشرة.
   </p>
   ${coverStats}
   <p class="cover-meta">

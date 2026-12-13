@@ -769,13 +769,23 @@ function documentHtml(input: ReportPdfInput): string {
       'ما يشتغل'],
     ['ISSUES', 'المشاكل اللي لقيناها', issuesHtml(r?.issues ?? []), 'لقيناها'],
     ['PLAN', 'خطة التنفيذ', planHtml(r?.recommendations ?? []), 'التنفيذ'],
+    // ⚠ جداول القراءات والسرعة **لنسخة الفريق بس**، وده قرار أحمد بعد ما قارن
+    // الورقتين: صفحة مليانة شارات حمرا «مو موجود» تقلب التقرير لقايمة عيوب،
+    // والعميل اللي بيقراها بيحس إننا بنعدّد عليه مش بنعرض عليه شغل.
+    // الأرقام نفسها ما ضاعتش من نسخة العميل — هي جوه «المشاكل اللي لقيناها»
+    // مكتوبة في سياقها ومعاها حلّها، وده اللي خلّى التقرير يعجبه أصلًا.
+    // والمندوب محتاج الجداول قدامه في المكالمة، فهي باقية في نسخته.
     ['TECHNICAL', 'القراءات التقنية',
-      platformsTable(input.facts) + technicalTable(input.facts) + trustTable(input.facts)
-      + (r?.seo ? `<p class="after-table">${inline(r.seo)}</p>` : '')
-      + (r?.site ? `<p class="after-table">${inline(r.site)}</p>` : '')
-      + pagesTable(input.facts) + siteChecksTable(input.facts), 'التقنية'],
-    ['SPEED', 'سرعة الموقع', (r?.speed ? `<p>${inline(r.speed)}</p>` : '')
-      + speedChart(input.facts) + imagesChart(input.facts) + speedTable(input.facts), 'الموقع'],
+      forTeam
+        ? platformsTable(input.facts) + technicalTable(input.facts) + trustTable(input.facts)
+          + (r?.seo ? `<p class="after-table">${inline(r.seo)}</p>` : '')
+          + (r?.site ? `<p class="after-table">${inline(r.site)}</p>` : '')
+          + pagesTable(input.facts) + siteChecksTable(input.facts)
+        : '', 'التقنية'],
+    ['SPEED', 'سرعة الموقع', forTeam
+      ? (r?.speed ? `<p>${inline(r.speed)}</p>` : '')
+        + speedChart(input.facts) + imagesChart(input.facts) + speedTable(input.facts)
+      : '', 'الموقع'],
     ['PRICING', 'الباقات والأسعار',
       forTeam ? pricingTable(input.packages ?? []) : '', 'والأسعار'],
     ['CALL', 'أسئلة المكالمة',

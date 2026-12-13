@@ -33,8 +33,93 @@ const MODEL = Deno.env.get('CLAUDE_MODEL') ?? 'claude-haiku-5-5'
  * التقرير ده مابيحتاجش تفكير طويل: الحقائق مجموعة وجاهزة والمطلوب صياغة.
  * لو الموديل مابيعرفش الحقل ده بيرد 400، فبنعيد النداء من غيره (شوف writeWithGemini).
  */
+/**
+ * شكل الرد كـ schema، مش بالكلام في البرومبت بس.
+ *
+ * ⚠ ده مش تحسين — ده إصلاح عطل. أول ما الـ JSON كبر (محاور ودرجات ومراحل)
+ * الموديل الـ lite بدأ يطلّع JSON **مكسور**: في ردّين ورا بعض نسي علامة
+ * التنصيص اللي قبل أول عنصر في "questions"، فـ JSON.parse فشلت، و
+ * `parseReport` رجّعت null، والمستخدم شاف نص JSON خام مكان التقرير.
+ * `responseMimeType` لوحده بيقول «رجّع JSON»، أما `responseSchema` فبتخلّي
+ * الـ API نفسها تضمن الشكل. القاعدة: لو الشكل مهم، افرضه بالسكيما مش
+ * بالتعليمات — نفس درس «البرومبت لوحده ما يثبت».
+ */
+const RESPONSE_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    summary: { type: 'STRING' },
+    works: { type: 'ARRAY', items: { type: 'STRING' } },
+    fails: { type: 'ARRAY', items: { type: 'STRING' } },
+    seo: { type: 'STRING' },
+    site: { type: 'STRING' },
+    speed: { type: 'STRING' },
+    verdict: { type: 'STRING' },
+    scores: {
+      type: 'OBJECT',
+      properties: {
+        design: { type: 'INTEGER' }, content: { type: 'INTEGER' },
+        seo: { type: 'INTEGER' }, performance: { type: 'INTEGER' },
+      },
+    },
+    strengths: { type: 'ARRAY', items: { type: 'STRING' } },
+    axes: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          title: { type: 'STRING' },
+          subtitle: { type: 'STRING' },
+          issues: {
+            type: 'ARRAY',
+            items: {
+              type: 'OBJECT',
+              properties: {
+                problem: { type: 'STRING' },
+                priority: { type: 'STRING', enum: ['critical', 'high', 'medium', 'low'] },
+                fix: { type: 'STRING' },
+              },
+              required: ['problem', 'priority', 'fix'],
+            },
+          },
+        },
+        required: ['title', 'issues'],
+      },
+    },
+    plan: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          phase: { type: 'STRING' }, when: { type: 'STRING' },
+          items: { type: 'ARRAY', items: { type: 'STRING' } },
+        },
+        required: ['phase', 'items'],
+      },
+    },
+    outcomes: { type: 'ARRAY', items: { type: 'STRING' } },
+    issues: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: { title: { type: 'STRING' }, detail: { type: 'STRING' }, fix: { type: 'STRING' } },
+        required: ['title', 'detail'],
+      },
+    },
+    recommendations: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: { title: { type: 'STRING' }, detail: { type: 'STRING' } },
+        required: ['title', 'detail'],
+      },
+    },
+    questions: { type: 'ARRAY', items: { type: 'STRING' } },
+  },
+  required: ['summary', 'verdict', 'axes', 'plan'],
+}
+
 async function callGemini(
-  model: string, prompt: string, signal?: AbortSignal, thinking = false,
+  model: string, prompt: string, signal?: AbortSignal, thinking = false, withSchema = true,
 ): Promise<Response> {
   // deno-lint-ignore no-explicit-any
   const generationConfig: Record<string, any> = {
@@ -42,6 +127,7 @@ async function callGemini(
     // JSON mode: التقرير بيترسم من حقول ثابتة، فأي انحراف في تنسيق الموديل كان بيكسر الشكل.
     responseMimeType: 'application/json',
   }
+  if (withSchema) generationConfig.responseSchema = RESPONSE_SCHEMA
   if (!thinking) generationConfig.thinkingConfig = { thinkingBudget: 0 }
 
   return await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
@@ -111,6 +197,7 @@ async function writeWithGemini(prompt: string, signal?: AbortSignal): Promise<st
   // عليه بالحقل اللي مابيعرفوش وبناخد 400 — دورة ضايعة مسجّلة في كل تقرير فشل
   // (try_2 نتيجتها 400 دايمًا). واللي اتعلّم من موديل اتكسر بيفضل شغال على اللي بعده.
   let forceThinking = false
+  let useSchema = true
   let lastNote = 'مافيش محاولة خلصت'
   let attempt = 0
 
@@ -133,7 +220,7 @@ async function writeWithGemini(prompt: string, signal?: AbortSignal): Promise<st
 
     let r: Response | null = null
     try {
-      r = await callGemini(model, prompt, attemptCtl.signal, thinking)
+      r = await callGemini(model, prompt, attemptCtl.signal, thinking, useSchema)
     } catch {
       // علّق أو اتقطع: مش غلط من الموديل، بس مش هنستناه
       modelTrace[`try_${attempt}`] = { model, ms: Date.now() - callBegan, result: signal?.aborted ? 'budget' : 'timeout' }
@@ -169,6 +256,15 @@ async function writeWithGemini(prompt: string, signal?: AbortSignal): Promise<st
     if (r.status === 400 && !thinking) {
       modelTrace.thinking_unsupported = true
       forceThinking = true
+      i--
+      continue
+    }
+
+    // 400 والسكيما شغّالة: يمكن الموديل مابيعرفش responseSchema. نجرّب من غيرها
+    // مرة واحدة قبل ما نغيّر الموديل — تقرير بـ JSON متساهل أحسن من مفيش تقرير.
+    if (r.status === 400 && useSchema) {
+      modelTrace.schema_unsupported = true
+      useSchema = false
       i--
       continue
     }

@@ -272,7 +272,17 @@ function phaseList(v: unknown, max = 5) {
   }).filter(p => p.phase || p.items.length).slice(0, max)
 }
 
-function parseReport(raw: string): Record<string, unknown> | null {
+/**
+ * قراءتنا الناقصة مشكلتنا إحنا، مو مشكلة عند العميل.
+ *
+ * ⚠ البرومبت بيمنعها، والمنع لوحده ما يكفي: أول تقرير اتولّد بالشكل الجديد
+ * طلع فيه «الموقع يعتمد على الجافاسكربت» كمشكلة **حرجة** على عميل سلة —
+ * والعميل فاتح متجره قدامه وشايفه شغّال. فالحارس هنا بيشيلها من المحاور
+ * والقوايم بعد ما الموديل يرجّعها، ويسيبها في الملخص بس.
+ */
+const OUR_BLIND_SPOT = /جافاسكربت|جافا سكربت|javascript|قراءتنا|قراءة الكود|نسخة ناقصة|ما قدرنا نقرا/i
+
+function parseReport(raw: string, renderLimited = false): Record<string, unknown> | null {
   const text = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim()
   const start = text.indexOf('{')
   const end = text.lastIndexOf('}')
@@ -305,6 +315,13 @@ function parseReport(raw: string): Record<string, unknown> | null {
     axes: axisList(obj.axes),
     plan: phaseList(obj.plan),
     outcomes: strList(obj.outcomes, 6),
+  }
+  if (renderLimited) {
+    out.axes = out.axes
+      .map(a => ({ ...a, issues: a.issues.filter(i => !OUR_BLIND_SPOT.test(i.problem + ' ' + i.fix)) }))
+      .filter(a => a.issues.length)
+    out.issues = out.issues.filter(i => !OUR_BLIND_SPOT.test(i.title + ' ' + i.detail + ' ' + i.fix))
+    out.fails = out.fails.filter(f => !OUR_BLIND_SPOT.test(f))
   }
   // فاضي خالص = الموديل مارجّعش حاجة مفيدة
   const empty = !out.summary && !out.works.length && !out.fails.length && !out.verdict
@@ -1034,6 +1051,8 @@ Deno.serve(async (req) => {
 - اعتمد على البيانات الموجودة تحت **بس**. أي شي مو موجود في البيانات **ما تتكلم عنه خالص** — لا بالإيجاب ولا بالسلب.
 - لو site_reachable = false أو page_unreadable = true: **ما تقول إن الموقع ناقصه شي تقني**. قول بصراحة إن الصفحة ما فتحت عندنا.
 - لو render_limited = true: المتجر ينبني بالجافاسكربت وإحنا قرينا نسخة ناقصة. قول في الملخص سطر واحد إن القراءة من برّا ناقصة.
+  ⚠ و**قراءتنا الناقصة مشكلتنا إحنا، مو مشكلة عند العميل**: ممنوع تحطها في "axes" ولا في "issues" ولا في "fails"، وممنوع تعطيها أولوية. العميل فاتح متجره قدامه وشايفه شغّال تمام، فجملة زي «موقعكم يعتمد على الجافاسكربت» تتقرا كإننا بنعيب على شغل سلة نفسها. اكتب بس المشاكل اللي شفتها بأرقام حقيقية في البيانات.
+- "axes" و "issues" يتكلموا عن **المتجر**، مو عن أدواتنا ولا عن طريقة فحصنا.
 - **ممنوع تمامًا تخترع أرقام**: عدد متابعين، مبيعات، ترتيب في جوجل، ميزانية إعلانات، عدد زوار.
 - وجود Pixel معناه إن أداة تتبع مركّبة بس.
 - compressed = null يعني **ما قدرنا نتأكد** من الضغط، مو إنه مطفي. ممنوع تقول إن الضغط مو مفعّل إلا لو compressed = false بالضبط؛ ولو كان null ما تذكر الضغط خالص.
@@ -1109,7 +1128,7 @@ ${JSON.stringify(promptFacts, null, 2)}`
       if (!raw) {
         report = '⚠ مفيش مفتاح موديل (GEMINI_API_KEY أو ANTHROPIC_API_KEY) في أسرار Supabase، فالصياغة مااتعملتش. الحقائق المجمّعة من الموقع محفوظة تحت وهي الأهم.'
       } else {
-        structured = parseReport(raw)
+        structured = parseReport(raw, facts.render_limited === true)
         // الموديل رجّع حاجة مش JSON: بنسيبها كنص زي ما هي بدل ما نضيّع التقرير.
         report = structured ? renderMarkdown(structured) : raw
       }

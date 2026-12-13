@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../../supabaseClient';
 import { useI18n } from '../../i18n/I18nProvider';
 import { Button, Modal } from '../ui';
-import { printReportPdf, PackagePrice, ReportSections } from '../../lib/reportPdf';
+import { printReportPdf, warmScreenshots, PackagePrice, ReportSections } from '../../lib/reportPdf';
 
 export interface ReportLead {
   id: string;
@@ -70,13 +70,33 @@ export function LeadReportBody({ lead }: { lead: ReportLead }) {
   const [err, setErr] = useState('');
   const pollRef = useRef<number | null>(null);
 
+  // بيانات العميل الثابتة اللي الورقة بتتبني عليها — مجمّعة في مكان واحد عشان
+  // تسخين اللقطات والتصدير يشتغلوا على نفس المصدر ومايفرقوش.
+  const pdfBase = useMemo(() => ({
+    clientName: lead.name ?? '—',
+    clientCode: lead.clientCode,
+    phone: lead.phone,
+    website: lead.website,
+    company: lead.company,
+    region: lead.region,
+    owner: lead.owner,
+    reportMd: '',
+    reportJson: null,
+    facts: null,
+    generatedAt: null,
+  }), [lead.name, lead.clientCode, lead.phone, lead.website, lead.company, lead.region, lead.owner]);
+
   const fetchReport = useCallback(async () => {
     const { data, error } = await supabase.rpc('get_lead_report', { p_lead: lead.id });
     if (error) { setErr(error.message); return null; }
     const r = (data ?? null) as Report | null;
     setReport(r);
+    // ⚠ بنسخّن لقطات الموقع أول ما التقرير يجهز، مش عند الضغط على «حفظ PDF»:
+    // الخدمة بترجّع صورة مؤقتة في أول طلب على رابط جديد وبتبدأ تولّد اللقطة،
+    // فلو استنينا لحد نافذة الطباعة الورقة بتطلع بمربع رمادي.
+    if (r?.status === 'done' && r.facts) warmScreenshots({ ...pdfBase, facts: r.facts });
     return r;
-  }, [lead.id]);
+  }, [lead.id, pdfBase]);
 
   useEffect(() => {
     let active = true;
@@ -136,15 +156,9 @@ export function LeadReportBody({ lead }: { lead: ReportLead }) {
     if (!report) return;
     const packages = audience === 'team' ? await loadPackages() : null;
     const ok = printReportPdf({
+      ...pdfBase,
       audience,
       packages,
-      clientName: lead.name ?? '—',
-      clientCode: lead.clientCode,
-      phone: lead.phone,
-      website: lead.website,
-      company: lead.company,
-      region: lead.region,
-      owner: lead.owner,
       reportMd: report.report_md ?? '',
       reportJson: report.report_json,
       facts: report.facts,

@@ -19,6 +19,7 @@
 // التقارير القديمة فيها ماركداون بس، فلسه بيتعرض بنفس الشكل.
 
 import { INTILLAQ_BRAND, INTILLAQ_LOGO_DATA_URI } from '../assets/intillaqLogo';
+import { BEIRUTI_FONT_CSS } from '../assets/beirutiFont';
 
 /** أقسام التقرير زي ما الموديل بيرجّعها (081). */
 export interface ReportSections {
@@ -38,6 +39,25 @@ export interface ReportSections {
   issues?: { title?: string; detail?: string; fix?: string }[];
   recommendations?: { title?: string; detail?: string }[];
   questions?: string[];
+
+  /* ── الشكل اللي أحمد اعتمده في ديسمبر ٢٠٢٦ ────────────────────────────
+     الحقول دي اختيارية كلها، والورقة بتقع على الحقول القديمة فوق لو مش
+     موجودة — فالتقارير المحفوظة من قبل بتفضل تتعرض زي ما هي. */
+
+  /** تقييم من ١٠ لكل محور. المفاتيح ثابتة عشان الشريط يترسم من غير تخمين. */
+  scores?: { design?: number; content?: number; seo?: number; performance?: number };
+  /** نقاط القوة — بتتعرض قبل المشاكل عشان الورقة ما تبدأش بالعيوب. */
+  strengths?: string[];
+  /** المشاكل مقسّمة على محاور، وكل مشكلة معاها أولويتها وحلّها. */
+  axes?: {
+    title?: string;
+    subtitle?: string;
+    issues?: { problem?: string; priority?: string; fix?: string }[];
+  }[];
+  /** خطة العمل على مراحل، وكل مرحلة ليها مداها الزمني. */
+  plan?: { phase?: string; when?: string; items?: string[] }[];
+  /** النتايج اللي الشغل بيستهدفها — **من غير أرقام موعودة**. */
+  outcomes?: string[];
 }
 
 /**
@@ -89,20 +109,33 @@ export interface ReportPdfInput {
    فاللايم للبلوكات الغامقة بس، و ACCENT (زيتوني من نفس العيلة) للعناوين
    والأرقام على الصفحات البيضا. */
 const BRAND = INTILLAQ_BRAND;
-/* الورقة غامقة بالكامل. على الغامق اللايم بيتقرا نص عادي، فهو لون العناوين
-   والأرقام مباشرةً — مش خطوط وخلفيات بس زي ما كان لازم على الأبيض. */
-const ACCENT = INTILLAQ_BRAND;
-const ACCENT_SOFT = 'rgba(221,253,2,.10)';
+/* غلاف غامق وصفحات داخلية بيضا — الشكل اللي أحمد اعتمده (ديسمبر ٢٠٢٦).
+   ⚠ اللايم ممنوع يتكتب بيه نص على الأبيض: التباين تحت 1.5:1. فعلى الصفحات
+   البيضا اللايم بيشتغل **خلفية** (شارة سودا جواها لايم، أو شريط) والنص
+   اللي فوقه أسود؛ والعناوين بتتكتب بالأسود. ACCENT = الأسود عشان أي كود
+   قديم بيلوّن بيه نص يفضل مقروء. */
+const ACCENT = '#111111';
+const ACCENT_SOFT = 'rgba(221,253,2,.22)';
 const BRAND_DEEP = '#2e3a00';
-const DARK = '#0a0a0a';
-const PAPER = '#0a0a0a';
-const SURFACE = '#141414';
-const INK = '#eaeaea';
-const LINE = '#262626';
-const MUTED = '#9b9b9b';
-const DIM = '#757575';
-const GOOD = '#9fe870';
-const BAD = '#ff6f61';
+const DARK = '#111111';
+const PAPER = '#ffffff';
+const SURFACE = '#f5f5f3';
+const INK = '#17171a';
+const LINE = '#e3e3df';
+const MUTED = '#5f5f66';
+const DIM = '#8a8a90';
+/* أخضر وأحمر معتمين: الفاتحين اللي كانوا على الخلفية السودا مش مقروءين على
+   الأبيض ولا في الطباعة بالأبيض والأسود. */
+const GOOD = '#2b7a3d';
+const BAD = '#b4342a';
+/* ألوان الأولوية في جداول المحاور. متقاسة على الأبيض، وكل واحدة معاها
+   كلمتها مكتوبة — فاللون مش هو الدليل الوحيد لو الورقة اتطبعت أبيض وأسود. */
+const PRIORITY: Record<string, { label: string; bg: string; fg: string }> = {
+  critical: { label: 'حرجة', bg: '#b4342a', fg: '#ffffff' },
+  high: { label: 'عالية', bg: '#f0b429', fg: '#1a1a1a' },
+  medium: { label: 'متوسطة', bg: '#e8e8e4', fg: '#3a3a3a' },
+  low: { label: 'منخفضة', bg: '#f2f2ef', fg: '#6b6b6b' },
+};
 
 function esc(value: unknown): string {
   return String(value ?? '')
@@ -602,6 +635,113 @@ function planHtml(recs: { title?: string; detail?: string }[]): string {
     .join('')}</ol>`;
 }
 
+const AXIS_LABELS: [keyof NonNullable<ReportSections['scores']>, string][] = [
+  ['design', 'التصميم وتجربة المستخدم'],
+  ['content', 'المحتوى والنصوص'],
+  ['seo', 'محركات البحث (SEO)'],
+  ['performance', 'الأداء والتقنية'],
+];
+
+/**
+ * بطاقات التقييم /١٠ لكل محور.
+ *
+ * ⚠ الدرجة دي **تقدير بشري من قراءة الموقع**، مش مقياس محسوب — والورقة
+ * بتقول كده تحتها بالنص. من غير السطر ده الرقم بيتقرا كإنه نتيجة أداة قياس،
+ * والعميل يسأل «جبتوا 3/10 منين؟» ومايكونش فيه جواب.
+ */
+function scoreCards(scores: ReportSections['scores'], when: string): string {
+  if (!scores) return '';
+  const cards = AXIS_LABELS
+    .map(([key, label]) => {
+      const raw = Number(scores[key]);
+      if (!Number.isFinite(raw)) return '';
+      const n = Math.max(0, Math.min(10, Math.round(raw)));
+      return `<div class="score">
+        <div class="score-v">${n.toLocaleString(LATIN_DIGITS)}<em>/10</em></div>
+        <div class="score-bar"><i style="width:${n * 10}%"></i></div>
+        <div class="score-l">${esc(label)}</div>
+      </div>`;
+    })
+    .filter(Boolean);
+  if (!cards.length) return '';
+  return `<div class="scores">${cards.join('')}</div>
+  <p class="score-note">تقييم مبدئي من فريق انطلاق، بناءً على مراجعة الموقع بتاريخ ${esc(when)}.</p>`;
+}
+
+/** شريط أرقام: إجمالي المشاكل وتوزيعها على الأولويات — محسوب من المحاور نفسها. */
+function issueCounts(axes: NonNullable<ReportSections['axes']>): string {
+  const all = axes.flatMap(a => a.issues ?? []);
+  if (!all.length) return '';
+  const by = (k: string) => all.filter(i => (i.priority ?? '').toLowerCase() === k).length;
+  const cells: [string, number, string][] = [
+    ['إجمالي الملاحظات', all.length, ''],
+    ['ملاحظات حرجة', by('critical'), BAD],
+    ['أولوية عالية', by('high'), '#b07d0a'],
+    ['متوسطة ومنخفضة', by('medium') + by('low'), MUTED],
+  ];
+  return `<div class="counts">${cells
+    .map(([label, n, color]) => `<div class="count">
+      <b${color ? ` style="color:${color}"` : ''}>${n.toLocaleString(LATIN_DIGITS)}</b>
+      <span>${esc(label)}</span>
+    </div>`)
+    .join('')}</div>`;
+}
+
+/** جدول محور واحد: رقم · المشكلة · الأولوية · الحل المقترح. */
+function axisTable(issues: NonNullable<NonNullable<ReportSections['axes']>[number]['issues']>, from: number): string {
+  const rows = issues.filter(i => i && (i.problem || i.fix));
+  if (!rows.length) return '';
+  return `<table class="grid axis">
+    <thead><tr>
+      <th class="ax-n">#</th><th>المشكلة</th><th class="ax-p">الأولوية</th><th>الحل المقترح</th>
+    </tr></thead>
+    <tbody>${rows.map((i, n) => {
+      const p = PRIORITY[(i.priority ?? '').toLowerCase()] ?? PRIORITY.medium;
+      return `<tr>
+        <td class="ax-n">${(from + n).toLocaleString(LATIN_DIGITS)}</td>
+        <td>${inline(i.problem ?? '')}</td>
+        <td class="ax-p"><span class="pr" style="background:${p.bg};color:${p.fg}">${esc(p.label)}</span></td>
+        <td class="ax-fix">${inline(i.fix ?? '')}</td>
+      </tr>`;
+    }).join('')}</tbody>
+  </table>`;
+}
+
+/** خطة العمل: كل مرحلة عنوان + شارة مدة + نقاطها. */
+function phasesHtml(plan: NonNullable<ReportSections['plan']>): string {
+  const rows = plan.filter(p => p && (p.phase || (p.items ?? []).length));
+  if (!rows.length) return '';
+  return `<div class="phases">${rows.map(p => `<div class="phase">
+    <div class="phase-head">
+      <h3>${esc(p.phase ?? '')}</h3>
+      ${p.when ? `<span class="when">${esc(p.when)}</span>` : ''}
+    </div>
+    <ul>${(p.items ?? []).map(i => `<li>${inline(i)}</li>`).join('')}</ul>
+  </div>`).join('')}</div>`;
+}
+
+/**
+ * لقطات من موقع العميل.
+ *
+ * بتتحمّل من mShots (خدمة ووردبريس المجانية، من غير مفتاح ولا حساب) وقت
+ * فتح نافذة الطباعة — يعني من متصفح المستخدم، مش من سيرفرنا.
+ * ⚠ أول طلب على رابط جديد بيرجّع صورة مؤقتة لحد ما اللقطة تتولّد، عشان كده
+ * `warmScreenshots` بتندهها بدري، و`onerror` بتخفي الصورة بدل ما تسيب
+ * مربع مكسور في ورقة رايحة لعميل.
+ */
+function shotUrl(url: string, width = 1200): string {
+  return `https://s0.wp.com/mshots/v1/${encodeURIComponent(url)}?w=${width}`;
+}
+
+function screenshots(shots: { url: string; caption: string }[]): string {
+  const rows = shots.filter(s => s.url);
+  if (!rows.length) return '';
+  return `<div class="shots">${rows.map(s => `<figure class="shot">
+    <img src="${esc(shotUrl(s.url))}" alt="" onerror="this.closest('figure').style.display='none'">
+    <figcaption>${esc(s.caption)}</figcaption>
+  </figure>`).join('')}</div>`;
+}
+
 const SAR = (value: number | string | null | undefined): string => {
   const n = Number(value);
   return Number.isFinite(n) && n > 0 ? n.toLocaleString(LATIN_DIGITS, { maximumFractionDigits: 0 }) : '—';
@@ -700,9 +840,12 @@ function documentHtml(input: ReportPdfInput): string {
   const r = input.reportJson ?? null;
   const works = r?.works ?? [];
   const fails = r?.fails ?? [];
+  const axes = (r?.axes ?? []).filter(a => (a.issues ?? []).length);
+  const strengths = r?.strengths ?? [];
   const hasSections = Boolean(
     r && (r.summary || works.length || fails.length || r.seo || r.site || r.speed || r.verdict
-      || r.issues?.length || r.recommendations?.length),
+      || r.issues?.length || r.recommendations?.length
+      || axes.length || strengths.length || r.plan?.length || r.outcomes?.length),
   );
 
   // الاسم أحيانًا بيبقى عنوان الصفحة كامل (اتسحب كده وقت تجميع الداتا). بنقصّه في
@@ -760,15 +903,53 @@ function documentHtml(input: ReportPdfInput): string {
   // ⚠ الأرقام بتتحسب من ترتيب الأقسام الظاهرة فعلاً، مش ثابتة في النداء:
   // `section()` بترجّع نص فاضي لو المحتوى فاضي، فرقم ثابت كان بيسيب فجوة
   // (٠١ ثم ٠٣) في أي تقرير ناقص قسم.
+  // الصفحات اللي بتتصوّر: الرئيسية، وأول صفحتين داخليتين انقروا فعلاً.
+  // ⚠ ما بنصوّرش صفحة ما قريناهاش: اللقطة بتتقري كدليل، ولو جابت صفحة
+  // تانية غير اللي الكلام عليها بتبقى دليل على حاجة ما قلناهاش.
+  const innerPages = (Array.isArray(f.pages) ? f.pages : []) as Record<string, unknown>[];
+  const homeUrl = String(fDomain.page ?? fDomain.host ?? input.website ?? '');
+  const shots = [
+    homeUrl ? { url: homeUrl, caption: 'الصفحة الرئيسية كما تظهر للزائر' } : null,
+    ...innerPages
+      .filter(p => Number(p.status) === 200 && typeof p.url === 'string')
+      .slice(0, 2)
+      .map((p, i) => ({ url: String(p.url), caption: `صفحة داخلية ${(i + 1).toLocaleString(LATIN_DIGITS)} من الموقع` })),
+  ].filter(Boolean) as { url: string; caption: string }[];
+
+  // عدّاد مستمر عبر المحاور: المشكلة رقم ١٣ في المحور التاني تفضل ١٣، عشان
+  // لما حد يقول «رقم ١٣» في المكالمة يلاقيها واحدة بس في الورقة.
+  let seen = 0;
+  const axisSections = axes.map(a => {
+    const list = (a.issues ?? []).filter(i => i && (i.problem || i.fix));
+    const html = `${a.subtitle ? `<p class="sec-lede">${inline(a.subtitle)}</p>` : ''}
+      ${axisTable(list, seen + 1)}`;
+    seen += list.length;
+    return { title: a.title ?? 'ملاحظات', html };
+  });
+
   const parts: [string, string, string, string][] = [
     ['SUMMARY', 'الملخّص التنفيذي',
-      r?.summary ? `<div class="callout">${inline(r.summary)}</div>` : '', 'التنفيذي'],
-    ['WORKING', 'اللي شغّال واللي ما يشتغل',
-      diagnosisHtml(works, fails)
+      (r?.summary ? `<div class="callout">${inline(r.summary)}</div>` : '')
+      + scoreCards(r?.scores, when)
+      + (axes.length ? issueCounts(axes) : '')
+      + (strengths.length
+        ? `<h3 class="sub">نقاط القوة الحالية</h3>
+           <ul class="bullets">${strengths.map(s => `<li>${inline(s)}</li>`).join('')}</ul>`
+        : diagnosisHtml(works, fails))
       + (r?.verdict ? `<div class="verdict">${inline(r.verdict)}<span class="verdict-tag">— الخلاصة</span></div>` : ''),
-      'ما يشتغل'],
-    ['ISSUES', 'المشاكل اللي لقيناها', issuesHtml(r?.issues ?? []), 'لقيناها'],
-    ['PLAN', 'خطة التنفيذ', planHtml(r?.recommendations ?? []), 'التنفيذ'],
+      'التنفيذي'],
+    ...axisSections.map(a => ['FINDINGS', a.title, a.html, ''] as [string, string, string, string]),
+    ['SCREENS', 'الموقع كما يظهر للزائر', screenshots(shots), 'للزائر'],
+    // التقارير القديمة مفيهاش محاور — بتقع على شكل «المشاكل + الحل» القديم.
+    ['ISSUES', 'المشاكل اللي لقيناها', axes.length ? '' : issuesHtml(r?.issues ?? []), 'لقيناها'],
+    ['PLAN', 'ماذا سنفعل؟ خطة العمل',
+      (r?.plan?.length ? phasesHtml(r.plan) : planHtml(r?.recommendations ?? []))
+      + ((r?.outcomes ?? []).length
+        ? `<h3 class="sub">النتائج التي نعمل عليها</h3>
+           <ul class="bullets">${(r?.outcomes ?? []).map(o => `<li>${inline(o)}</li>`).join('')}</ul>
+           <p class="note">نتائج محركات البحث تراكمية ولا أحد يضمن ترتيبًا بعينه — نلتزم بالعمل والتقارير الشفافة.</p>`
+        : ''),
+      'خطة العمل'],
     // ⚠ جداول القراءات والسرعة **لنسخة الفريق بس**، وده قرار أحمد بعد ما قارن
     // الورقتين: صفحة مليانة شارات حمرا «مو موجود» تقلب التقرير لقايمة عيوب،
     // والعميل اللي بيقراها بيحس إننا بنعدّد عليه مش بنعرض عليه شغل.
@@ -834,9 +1015,10 @@ function documentHtml(input: ReportPdfInput): string {
   @page { size: A4; margin: 0; }
   * { box-sizing: border-box; }
   html, body { background: ${PAPER}; }
+  ${BEIRUTI_FONT_CSS}
   body {
     margin: 0; color: ${INK};
-    font-family: "Segoe UI", "Noto Naskh Arabic", "Arial", system-ui, sans-serif;
+    font-family: Beiruti, "Segoe UI", "Noto Naskh Arabic", "Arial", system-ui, sans-serif;
     font-size: 10.5pt; line-height: 1.75;
     -webkit-print-color-adjust: exact; print-color-adjust: exact;
   }
@@ -925,8 +1107,74 @@ function documentHtml(input: ReportPdfInput): string {
   .sec-lede { font-size: 9.5pt; color: ${MUTED}; margin: -4px 0 10px; }
 
   p { margin: 0 0 8px; }
-  strong, b { color: #ffffff; }
-  code { background: #1b1b1b; padding: 1px 5px; border-radius: 3px; font-size: 9.5pt; }
+  /* ⚠ كان أبيض من أيام الورقة الغامقة — على الورقة البيضا ده بيخلّي كل
+     كلمة **عريضة** بيضا على أبيض، يعني مختفية. أول نسخة من الشكل الجديد
+     طلعت كده: «المتجر مبني على منصة ____» والكلمة المهمة مش موجودة. */
+  strong, b { color: ${INK}; }
+  .callout strong, .callout b, .verdict strong, .verdict b { color: ${BRAND}; }
+  /* ونفس الغلطة بالمقلوب: الغلاف غامق، فأي b جواه لازم يرجع أبيض بدل لون
+     الحبر الغامق اللي اتحط للصفحات البيضا — وإلا أرقام الغلاف تختفي. */
+  .cover strong, .cover b { color: #ffffff; }
+  code { background: ${SURFACE}; padding: 1px 5px; border-radius: 3px; font-size: 9.5pt; }
+  h3.sub {
+    font-size: 11pt; font-weight: 700; margin: 16px 0 8px; padding-inline-start: 10px;
+    border-inline-start: 4px solid ${BRAND};
+  }
+  ul.bullets { margin: 0 0 8px; padding-inline-start: 18px; }
+  ul.bullets li { font-size: 9.5pt; margin-bottom: 5px; }
+
+  /* ── بطاقات التقييم /١٠ ───────────────────────────────────────────── */
+  .scores { display: flex; gap: 8px; margin: 12px 0 6px; }
+  .score {
+    flex: 1; border: 1px solid ${LINE}; border-radius: 6px; padding: 12px 10px; text-align: center;
+  }
+  .score-v { font-size: 18pt; font-weight: 700; line-height: 1.1; }
+  .score-v em { font-style: normal; font-size: 8.5pt; color: ${DIM}; font-weight: 400; }
+  .score-bar { height: 4px; background: ${LINE}; border-radius: 2px; margin: 8px 0 7px; overflow: hidden; }
+  .score-bar i { display: block; height: 100%; background: ${DARK}; }
+  .score-l { font-size: 7.5pt; color: ${MUTED}; line-height: 1.5; }
+  .score-note { font-size: 8pt; color: ${DIM}; margin: 0 0 12px; }
+
+  /* ── شريط أعداد الملاحظات ─────────────────────────────────────────── */
+  .counts { display: flex; gap: 8px; margin: 12px 0; }
+  .count {
+    flex: 1; background: ${SURFACE}; border-radius: 6px; padding: 12px 8px; text-align: center;
+  }
+  .count b { display: block; font-size: 19pt; font-weight: 700; line-height: 1.1; color: ${INK}; }
+  .count span { display: block; font-size: 7.5pt; color: ${MUTED}; margin-top: 4px; }
+
+  /* ── جدول المحور ──────────────────────────────────────────────────── */
+  table.axis thead th { background: ${DARK}; color: #ffffff; padding: 8px 10px; border-bottom: 0; }
+  table.axis th.ax-n, table.axis td.ax-n { width: 7%; text-align: center; color: ${DIM}; }
+  table.axis th.ax-p, table.axis td.ax-p { width: 14%; text-align: center; }
+  table.axis td { font-size: 9pt; }
+  table.axis td.ax-fix { color: ${MUTED}; width: 40%; }
+  .pr {
+    display: inline-block; font-size: 7.5pt; font-weight: 700;
+    padding: 2px 8px; border-radius: 10px; white-space: nowrap;
+  }
+
+  /* ── خطة العمل بمراحل ─────────────────────────────────────────────── */
+  .phase { margin-bottom: 14px; }
+  .phase-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+  .phase-head h3 { font-size: 11pt; font-weight: 700; margin: 0; }
+  .phase-head .when {
+    font-size: 7.5pt; font-weight: 700; background: ${BRAND}; color: #000;
+    padding: 2px 9px; border-radius: 10px; white-space: nowrap;
+  }
+  .phase ul { margin: 0; padding-inline-start: 18px; }
+  .phase li { font-size: 9.5pt; margin-bottom: 4px; }
+
+  /* ── لقطات الموقع ─────────────────────────────────────────────────── */
+  /* ⚠ شبكة عمودين مش flex-wrap: بـ flex اللقطة التالتة كانت بتاخد الصف
+     كله لوحدها وتطلع بضعف حجم اللي فوقها — شكل غلط في ورقة رايحة لعميل. */
+  .shots { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 8px 0 4px; }
+  .shot { margin: 0; }
+  .shot img {
+    width: 100%; height: auto; display: block;
+    border: 1px solid ${LINE}; border-radius: 6px;
+  }
+  .shot figcaption { font-size: 8pt; color: ${MUTED}; margin-top: 5px; text-align: center; }
 
   /* ── جداول: سطور رفيعة، العمود الأول رمادي صغير ───────────────────── */
   table.grid { width: 100%; border-collapse: collapse; margin: 4px 0; font-size: 9.5pt; }
@@ -949,11 +1197,14 @@ function documentHtml(input: ReportPdfInput): string {
   .after-table { font-size: 9pt; color: ${MUTED}; margin: 8px 0 0; }
 
   /* ── بلوك اقتباس غامق ─────────────────────────────────────────────── */
+  /* ⚠ البلوك ده غامق عن قصد وسط ورقة بيضا: هو اللي بيحمل الجملة اللي عايزين
+     العميل يخرج بيها، واللايم بيتقرا نص عليه (وعلى الأبيض مايتقراش). */
   .callout, .verdict {
-    background: ${SURFACE}; color: #fff; padding: 20px 22px; margin: 10px 0 14px;
+    background: ${DARK}; color: #ffffff; padding: 20px 22px; margin: 10px 0 14px;
     border-inline-start: 4px solid ${BRAND};
-    text-align: center; font-size: 12pt; line-height: 1.85;
+    text-align: center; font-size: 12pt; line-height: 1.85; border-radius: 4px;
   }
+  .callout strong, .verdict strong { color: ${BRAND}; }
   .callout b, .verdict b { color: ${BRAND}; }
   .verdict-tag {
     display: block; font-size: 8.5pt; color: ${DIM}; margin-top: 12px; letter-spacing: .1em;
@@ -1005,8 +1256,12 @@ function documentHtml(input: ReportPdfInput): string {
   /* ── بلوك الختام ──────────────────────────────────────────────────── */
   .cta {
     margin-top: 22px; text-align: center; border: 1px solid ${LINE}; border-radius: 6px;
-    padding: 26px 20px; background: ${SURFACE} radial-gradient(100% 120% at 50% 0%, ${ACCENT_SOFT} 0%, transparent 65%);
+    /* ⚠ غامق عن قصد: العنوان جواه أبيض، ولما البلوك بقى فاتح مع الورقة
+       البيضا اختفى الكلام. وكمان بيقفل الورقة ببلوك هوية بدل جدول. */
+    padding: 26px 20px; background: ${DARK} radial-gradient(100% 120% at 50% 0%, ${ACCENT_SOFT} 0%, transparent 65%);
+    border-color: ${DARK};
   }
+  .cta p { color: #cfcfcf; }
   .cta img { height: 26px; width: auto; margin-bottom: 12px; }
   .cta h3 { font-size: 13pt; color: #fff; font-weight: 600; margin: 0 0 6px; }
   .cta p { font-size: 9.5pt; color: ${MUTED}; max-width: 110mm; margin: 0 auto; }
@@ -1072,7 +1327,8 @@ function documentHtml(input: ReportPdfInput): string {
 
   .tail { page-break-inside: avoid; break-inside: avoid; }
   h2, .sec { page-break-after: avoid; break-after: avoid; }
-  .cols, .callout, .verdict, ol.recs li, .chips, .issue, .cta { page-break-inside: avoid; break-inside: avoid; }
+  .cols, .callout, .verdict, ol.recs li, .chips, .issue, .cta,
+  .scores, .counts, .phase, .shot { page-break-inside: avoid; break-inside: avoid; }
   /* ⚠ لازم تتحدد بـ .page: جدول الورقة الخارجي صفه الوحيد شايل المحتوى كله،
      ولو منعنا قطع الصف فيه التقرير هيحاول يتحشر في صفحة واحدة. والجدول
      الداخلي مسموح يتقسم والممنوع قطع الصف — منع قطع الجدول كان بينقل جدول
@@ -1129,12 +1385,49 @@ export function printReportPdf(input: ReportPdfInput): boolean {
   win.document.write(documentHtml(input));
   win.document.close();
 
-  // الطباعة بعد ما الصفحة ترسم، وإلا بتطلع فاضية في بعض المتصفحات
+  // الطباعة بعد ما الصفحة ترسم، وإلا بتطلع فاضية في بعض المتصفحات.
+  //
+  // ⚠ وكمان بعد ما الفونت واللقطات يجهزوا. لقطات الموقع بتتحمّل من الشبكة،
+  // و`print()` مابتستناهاش: لو اتندهت بدري بتطلع الورقة بمربعات فاضية مكان
+  // الصور. فبنستنى `document.fonts.ready` وتحميل كل صورة — بسقف ٨ ثواني،
+  // لأن ورقة من غير لقطة أحسن من زرار شكله اتعلّق.
   const fire = () => { win.focus(); win.print(); };
-  if (win.document.readyState === 'complete') window.setTimeout(fire, 250);
-  else win.onload = () => window.setTimeout(fire, 250);
+  const ready = () => {
+    const doc = win.document;
+    const imgs = Array.from(doc.images).filter(i => !i.complete);
+    const waits: Promise<unknown>[] = imgs.map(
+      i => new Promise(res => { i.addEventListener('load', res); i.addEventListener('error', res); }),
+    );
+    if (doc.fonts?.ready) waits.push(doc.fonts.ready);
+    const timeout = new Promise(res => window.setTimeout(res, 8000));
+    void Promise.race([Promise.all(waits), timeout]).then(() => window.setTimeout(fire, 150));
+  };
+  if (win.document.readyState === 'complete') ready();
+  else win.onload = ready;
 
   return true;
+}
+
+/**
+ * بتسخّن لقطات الموقع قبل ما المستخدم يضغط «حفظ PDF».
+ *
+ * mShots بترجّع صورة مؤقتة في أول طلب على رابط جديد وبتبدأ تولّد اللقطة،
+ * فلو استنينا لحد نافذة الطباعة الورقة بتطلع بصورة رمادية. بنندهها أول ما
+ * التقرير يخلص، فبتبقى جاهزة بعد دقيقة. أي فشل بيتبلع: ده تحسين، مش شرط.
+ */
+export function warmScreenshots(input: ReportPdfInput): void {
+  const f = input.facts ?? {};
+  const domain = (f.domain ?? {}) as Record<string, unknown>;
+  const pages = (Array.isArray(f.pages) ? f.pages : []) as Record<string, unknown>[];
+  const urls = [
+    String(domain.page ?? domain.host ?? input.website ?? ''),
+    ...pages.filter(p => Number(p.status) === 200 && typeof p.url === 'string').slice(0, 2).map(p => String(p.url)),
+  ].filter(Boolean);
+  for (const u of urls) {
+    const img = new Image();
+    img.referrerPolicy = 'no-referrer';
+    img.src = shotUrl(u);
+  }
 }
 
 /** نفس المستند كـ HTML — بيتستخدم في اختبار الشكل من غير ما نفتح نافذة طباعة. */

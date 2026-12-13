@@ -38,7 +38,7 @@ async function callGemini(
 ): Promise<Response> {
   // deno-lint-ignore no-explicit-any
   const generationConfig: Record<string, any> = {
-    maxOutputTokens: 2600, temperature: 0.3,
+    maxOutputTokens: 5200, temperature: 0.3,
     // JSON mode: التقرير بيترسم من حقول ثابتة، فأي انحراف في تنسيق الموديل كان بيكسر الشكل.
     responseMimeType: 'application/json',
   }
@@ -189,7 +189,7 @@ async function writeWithClaude(prompt: string, signal?: AbortSignal): Promise<st
     method: 'POST',
     signal,
     headers: { 'x-api-key': ANTHROPIC_KEY, 'anthropic-version': '2023-06-01', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model: MODEL, max_tokens: 2500, messages: [{ role: 'user', content: prompt }] }),
+    body: JSON.stringify({ model: MODEL, max_tokens: 5200, messages: [{ role: 'user', content: prompt }] }),
   })
   if (!r.ok) throw new Error(`Claude: ${r.status} ${(await r.text()).slice(0, 300)}`)
   const j = await r.json()
@@ -225,6 +225,53 @@ function pairList(v: unknown, max = 8): { title: string; detail: string; fix: st
  * رد الموديل → أقسام التقرير. بيرجّع null لو مش JSON أصلاً، ساعتها بنعرض النص زي ما هو.
  * كل حقل بيتنضّف بنفسه، فحتى لو الموديل زوّد أو نقّص حاجة التقرير بيفضل يترسم.
  */
+/** درجة من ١٠. أي حاجة مش رقم بترجع null — ما بنحطّش صفر، صفر دي درجة. */
+function score10(v: unknown): number | null {
+  const n = Number(v)
+  if (!Number.isFinite(n)) return null
+  return Math.max(0, Math.min(10, Math.round(n)))
+}
+
+const PRIORITIES = new Set(['critical', 'high', 'medium', 'low'])
+
+/**
+ * المحاور: كل محور عنوان ووصف وقايمة مشاكل، وكل مشكلة معاها أولويتها وحلّها.
+ *
+ * ⚠ الأولوية بتتقفل على أربع قيم معروفة، وأي حاجة تانية بتبقى medium. الورقة
+ * بترسم شارة بلون لكل قيمة، فقيمة مش في القايمة كانت هتطلع شارة بلا لون.
+ */
+function axisList(v: unknown, maxAxes = 5, maxIssues = 12) {
+  if (!Array.isArray(v)) return []
+  return v.map(a => {
+    const o = (a ?? {}) as Record<string, unknown>
+    const issues = Array.isArray(o.issues)
+      ? o.issues.map(i => {
+        const it = (i ?? {}) as Record<string, unknown>
+        const p = str(it.priority, 12).toLowerCase()
+        return {
+          problem: str(it.problem ?? it.title, 400),
+          priority: PRIORITIES.has(p) ? p : 'medium',
+          fix: str(it.fix, 400),
+        }
+      }).filter(i => i.problem || i.fix).slice(0, maxIssues)
+      : []
+    return { title: str(o.title, 120), subtitle: str(o.subtitle, 300), issues }
+  }).filter(a => a.issues.length).slice(0, maxAxes)
+}
+
+/** مراحل الخطة: عنوان المرحلة ومداها الزمني ونقاطها. */
+function phaseList(v: unknown, max = 5) {
+  if (!Array.isArray(v)) return []
+  return v.map(p => {
+    const o = (p ?? {}) as Record<string, unknown>
+    return {
+      phase: str(o.phase ?? o.title, 140),
+      when: str(o.when, 40),
+      items: strList(o.items, 8),
+    }
+  }).filter(p => p.phase || p.items.length).slice(0, max)
+}
+
 function parseReport(raw: string): Record<string, unknown> | null {
   const text = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim()
   const start = text.indexOf('{')
@@ -245,10 +292,24 @@ function parseReport(raw: string): Record<string, unknown> | null {
     issues: pairList(obj.issues),
     recommendations: pairList(obj.recommendations),
     questions: strList(obj.questions, 6),
+    scores: (() => {
+      const s = (obj.scores ?? {}) as Record<string, unknown>
+      const o: Record<string, number> = {}
+      for (const k of ['design', 'content', 'seo', 'performance']) {
+        const n = score10(s[k])
+        if (n !== null) o[k] = n
+      }
+      return Object.keys(o).length ? o : null
+    })(),
+    strengths: strList(obj.strengths, 6),
+    axes: axisList(obj.axes),
+    plan: phaseList(obj.plan),
+    outcomes: strList(obj.outcomes, 6),
   }
   // فاضي خالص = الموديل مارجّعش حاجة مفيدة
   const empty = !out.summary && !out.works.length && !out.fails.length && !out.verdict
     && !out.seo && !out.site && !out.speed && !out.issues.length && !out.recommendations.length
+    && !out.axes.length && !out.strengths.length && !out.plan.length
   return empty ? null : out
 }
 
@@ -272,6 +333,20 @@ function renderMarkdown(r: Record<string, unknown>): string {
     parts.push(`## المشاكل اللي لقيناها\n${issues
       .map(i => `- ${i.title ? `**${i.title}:** ` : ''}${i.detail}${i.fix ? `\n  **الحل:** ${i.fix}` : ''}`).join('\n')}`)
   }
+  const axes = (r.axes ?? []) as { title: string; subtitle: string; issues: { problem: string; priority: string; fix: string }[] }[]
+  const plan = (r.plan ?? []) as { phase: string; when: string; items: string[] }[]
+  const strengths = (r.strengths ?? []) as string[]
+  const outcomes = (r.outcomes ?? []) as string[]
+  if (strengths.length) parts.push(`## نقاط القوة الحالية\n${strengths.map(s => `- ${s}`).join('\n')}`)
+  for (const a of axes) {
+    parts.push(`## ${a.title}\n${a.subtitle ? a.subtitle + '\n' : ''}${a.issues
+      .map(i => `- **[${i.priority}]** ${i.problem}${i.fix ? `\n  **الحل المقترح:** ${i.fix}` : ''}`).join('\n')}`)
+  }
+  if (plan.length) {
+    parts.push(`## خطة العمل\n${plan
+      .map(p => `### ${p.phase}${p.when ? ` (${p.when})` : ''}\n${p.items.map(i => `- ${i}`).join('\n')}`).join('\n\n')}`)
+  }
+  if (outcomes.length) parts.push(`## النتائج التي نعمل عليها\n${outcomes.map(o => `- ${o}`).join('\n')}`)
   if (recs.length) {
     parts.push(`## التوصيات — بالأولوية\n${recs
       .map((i, n) => `${n + 1}. ${i.title ? `**${i.title}.** ` : ''}${i.detail}`).join('\n')}`)
@@ -924,6 +999,17 @@ Deno.serve(async (req) => {
   "site": "فقرة تحليل الموقع ككل ومشاكله.",
   "speed": "فقرة تحليل سرعة الموقع بالأرقام اللي في البيانات.",
   "verdict": "فقرة الخلاصة: وش السقف الحالي للنمو، ووش اللي لو انعمل بيفكّه.",
+  "scores": { "design": 5, "content": 4, "seo": 3, "performance": 6 },
+  "strengths": ["٤ لـ ٦ نقاط قوة موجودة فعلًا، كل وحدة سطر، وحط **نجمتين** حول الكلمة المهمة"],
+  "axes": [
+    {
+      "title": "المحور الأول: التصميم وتجربة المستخدم",
+      "subtitle": "سطر واحد يقول وش يغطّيه المحور هذا",
+      "issues": [{ "problem": "المشكلة بالأرقام اللي في البيانات", "priority": "critical", "fix": "وش بنسوي إحنا عشان نحلّها" }]
+    }
+  ],
+  "plan": [{ "phase": "المرحلة الأولى: ...", "when": "الأسبوع 1–3", "items": ["نقطة تنفيذ", "نقطة تنفيذ"] }],
+  "outcomes": ["٣ لـ ٥ نتايج الشغل يستهدفها، من غير أي رقم موعود"],
   "issues": [{ "title": "اسم المشكلة", "detail": "شرح بالأرقام اللي في البيانات", "fix": "وش بنسوي إحنا عشان نحلّها — جملة أو جملتين" }],
   "recommendations": [{ "title": "التوصية في كلمتين أو ثلاث", "detail": "ليش، في سطر أو سطرين" }],
   "questions": ["٣ لـ ٤ أسئلة يسألها السيلز في المكالمة، مبنية على البيانات هذي بالذات"]
@@ -933,6 +1019,11 @@ Deno.serve(async (req) => {
 - "seo": فهرسة (robots/sitemap/noindex/canonical)، العناوين، وصف الصفحة، Schema، وجاهزية الجوال. قول الزين والناقص بالأرقام.
 - "speed": زمن أول بايت، حجم الصفحة، الضغط، واللي موجود في البيانات بس. اربط كل رقم بأثره على الزائر.
 - "site": الصفحات الداخلية في pages، التحويل من http لـ https، هل الرابط الغلط يرجّع 404 ولا 200، حجم الـ sitemap، وrobots.
+- "scores": درجة من ١٠ لكل محور، مبنية على البيانات اللي تحت بس. الدرجة تقدير مهني، فلا تنزل تحت ٢ ولا تطلع فوق ٩ إلا لو البيانات تستاهل. ممنوع تحط درجة لمحور ما عندك عنه بيانات — شيله من الكائن خالص.
+- "axes": تلاتة لأربع محاور، **بالترتيب هذا**: التصميم وتجربة المستخدم · المحتوى والنصوص · محركات البحث (SEO) · الأداء والتقنية. كل محور من ٣ لـ ٦ مشاكل.
+- "priority": وحدة من الأربعة هذي بالضبط ومكتوبة إنجليزي: critical · high · medium · low. حرجة = توقف البيع أو تضرّ الثقة الحين. ممنوع تخلّي كل المشاكل عالية.
+- "plan": تلات مراحل، وكل مرحلة "when" قصيرة (مثال: الأسبوع 1–3 · 3 أشهر). ممنوع تحط فيها سعر.
+- "outcomes": نتايج نشتغل عليها، **من غير أي رقم موعود** — لا نسبة زيادة ولا ترتيب في جوجل ولا عدد زيارات.
 - "issues": ٤ لـ ٦ مشاكل محدّدة **بأرقام من البيانات**، وكل وحدة **لازم** معاها "fix".
 - "fix": مكتوبة بصيغة «إحنا بنسوي كذا» — شغل انطلاق هتعمله، مو نصيحة عامة للعميل.
   مثال صح: «نكتب عنوان ووصف لكل صفحة مهمة بالكلمات اللي الزبون يبحث فيها». مثال غلط: «يجب تحسين العناوين».

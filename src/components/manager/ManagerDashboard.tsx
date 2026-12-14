@@ -15,7 +15,7 @@ import { QUALITY_FILTER_OPTIONS, REGION_OPTIONS } from '../shared/DistributeLead
 import { EMAIL_FILTER_OPTIONS, PHONE_FILTER_OPTIONS, SEGMENT_FILTER_OPTIONS, STATUS_FILTER_OPTIONS } from '../shared/leadFilterOptions';
 import { distributionBuckets } from '../shared/distributionFilter';
 import { LeadTypeFilter, applyLeadTypeFilter, useLeadTypes } from '../shared/LeadTypes';
-import { WEBSITE_REASON_FILTER_OPTIONS, WEBSITE_STATUS_FILTER_OPTIONS } from '../shared/WebsiteChecks';
+import { WEBSITE_STATUS_FILTER_OPTIONS } from '../shared/WebsiteChecks';
 import ManagerAutoDistribute, { resultSummary } from './ManagerAutoDistribute';
 import { toast } from '../shared/toast';
 import { useRealtimeRefresh } from '../../hooks/useRealtimeRefresh';
@@ -101,7 +101,6 @@ export default function ManagerDashboard({ userId }: Props) {
   const [leadQuality, setLeadQuality] = useState('');
   const [leadPhone, setLeadPhone] = useState('');
   const [websiteFilter, setWebsiteFilter] = useState('');
-  const [websiteReasonFilter, setWebsiteReasonFilter] = useState('');
   // Distribution: '' = still with me (the default) · team · a role in my team · user:<id>
   const [distribution, setDistribution] = useState('');
   // 071: the email found on the client's site, and companies (B2B) / shops (B2C)
@@ -236,7 +235,6 @@ export default function ManagerDashboard({ userId }: Props) {
     if (leadQuality) q = q.eq('data_quality', leadQuality);
     if (websiteFilter === 'working' || websiteFilter === 'not_working') q = q.eq('website_status', websiteFilter);
     if (websiteFilter === 'unchecked') q = q.not('website', 'is', null).is('website_checked_at', null).is('website_status', null);
-    if (websiteReasonFilter) q = q.eq('website_check_category', websiteReasonFilter);
     if (emailFilter === 'has') q = q.not('email', 'is', null);
     if (emailFilter === 'missing') q = q.is('email', null);
     if (emailFilter === 'business') q = q.not('email', 'is', null).eq('email_enrich_note', 'found');
@@ -255,7 +253,7 @@ export default function ManagerDashboard({ userId }: Props) {
     return () => clearTimeout(timer);
   }, [leadSearch]);
 
-  const filtersKey = [debouncedSearch, leadStatus, leadCountry, leadTypeFilter.join(','), typeMatchAll, leadQuality, leadPhone, websiteFilter, websiteReasonFilter, distribution, emailFilter, segmentFilter, socialFilter, domainAgeFilter, adsFilter, contactF.key].join('|');
+  const filtersKey = [debouncedSearch, leadStatus, leadCountry, leadTypeFilter.join(','), typeMatchAll, leadQuality, leadPhone, websiteFilter, distribution, emailFilter, segmentFilter, socialFilter, domainAgeFilter, adsFilter, contactF.key].join('|');
   useEffect(() => setLeadPage(0), [filtersKey]);
 
   // The leads table: filtered and paged on the server
@@ -431,9 +429,9 @@ export default function ManagerDashboard({ userId }: Props) {
     const pageIds = new Set(allLeads.map(lead => lead.id));
     setSelectedPoolLeads(prev => allPoolSelected ? prev.filter(id => !pageIds.has(id)) : [...new Set([...prev, ...pageIds])]);
   };
-  const hasFilters = Boolean(leadSearch.trim() || leadStatus || leadCountry || leadTypeFilter.length || leadQuality || leadPhone || websiteFilter || websiteReasonFilter || distribution || emailFilter || segmentFilter || socialFilter || hasContactFilters(contactF.filters));
+  const hasFilters = Boolean(leadSearch.trim() || leadStatus || leadCountry || leadTypeFilter.length || leadQuality || leadPhone || websiteFilter || distribution || emailFilter || segmentFilter || socialFilter || hasContactFilters(contactF.filters));
   const clearFilters = () => {
-    setLeadSearch(''); setLeadStatus(''); setLeadCountry(''); setLeadTypeFilter([]); setLeadQuality(''); setLeadPhone(''); setWebsiteFilter(''); setWebsiteReasonFilter(''); setDistribution(''); setEmailFilter(''); setSegmentFilter(''); contactF.clear();
+    setLeadSearch(''); setLeadStatus(''); setLeadCountry(''); setLeadTypeFilter([]); setLeadQuality(''); setLeadPhone(''); setWebsiteFilter(''); setDistribution(''); setEmailFilter(''); setSegmentFilter(''); contactF.clear();
   };
 
   /** Manager adds a client himself: it is assigned to him, so he can work it or distribute it to his team. */
@@ -590,7 +588,6 @@ export default function ManagerDashboard({ userId }: Props) {
           <Select value={leadQuality} onChange={setLeadQuality} options={QUALITY_FILTER_OPTIONS} className="w-40" />
           <Select value={leadPhone} onChange={setLeadPhone} options={PHONE_FILTER_OPTIONS} className="w-36" />
           <Select value={websiteFilter} onChange={setWebsiteFilter} options={WEBSITE_STATUS_FILTER_OPTIONS} className="w-44" />
-          <Select value={websiteReasonFilter} onChange={setWebsiteReasonFilter} options={WEBSITE_REASON_FILTER_OPTIONS} className="w-52" />
           <Select value={distribution} onChange={setDistribution} options={distributionOptions} className="w-52" />
           <Select value={emailFilter} onChange={setEmailFilter} options={EMAIL_FILTER_OPTIONS} className="w-44" />
           <Select value={segmentFilter} onChange={setSegmentFilter} options={SEGMENT_FILTER_OPTIONS} className="w-40" />

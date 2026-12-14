@@ -27,7 +27,7 @@ import {
   type ColumnMapping, type ImportField, type ImportLeadRow, type SheetAnalysis,
 } from '../../lib/smartImport';
 import { useLeadCard } from '../shared/AppOverlays';
-import WebsiteChecks, { WEBSITE_REASON_FILTER_OPTIONS, WEBSITE_STATUS_FILTER_OPTIONS, websiteCategoryLabel } from '../shared/WebsiteChecks';
+import WebsiteChecks, { WEBSITE_STATUS_FILTER_OPTIONS, websiteCategoryLabel } from '../shared/WebsiteChecks';
 import WhatsAppButton from '../shared/WhatsAppButton';
 import { usePermissions } from '../../hooks/usePermissions';
 import { EMAIL_FILTER_OPTIONS, PHONE_FILTER_OPTIONS, SEGMENT_FILTER_OPTIONS, STATUS_FILTER_OPTIONS as STATUS_OPTIONS } from '../shared/leadFilterOptions';
@@ -176,7 +176,6 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
   const [qualityFilter, setQualityFilter] = usePersistentState('leads.quality', '');
   const [assignmentFilter, setAssignmentFilter] = usePersistentState('leads.assignment', '');
   const [websiteFilter, setWebsiteFilter] = usePersistentState('leads.website', '');
-  const [websiteReasonFilter, setWebsiteReasonFilter] = usePersistentState('leads.websiteReason', '');
   const [historyFilter, setHistoryFilter] = usePersistentState('leads.history', '');
   // 071: '' | 'has' | 'business' | 'missing' — the email found on the client's site
   const [emailFilter, setEmailFilter] = usePersistentState('leads.email', '');
@@ -199,10 +198,10 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
         .map(r => ({ value: r.tag, label: `${r.tag} (${r.leads})` })));
     });
   }, []);
-  const hasFilters = !!(search.trim() || statusFilter || regionFilter || phoneFilter || typeFilter.length || qualityFilter || assignmentFilter || websiteFilter || websiteReasonFilter || historyFilter || tagFilter || contactFilter || emailFilter || segmentFilter || socialFilter || domainAgeFilter || adsFilter || contactDateFilter || channelFilter || repliedFilter || interestedFilter || followUpFilter);
+  const hasFilters = !!(search.trim() || statusFilter || regionFilter || phoneFilter || typeFilter.length || qualityFilter || assignmentFilter || websiteFilter || historyFilter || tagFilter || contactFilter || emailFilter || segmentFilter || socialFilter || domainAgeFilter || adsFilter || contactDateFilter || channelFilter || repliedFilter || interestedFilter || followUpFilter);
   const clearFilters = () => {
     setSearch(''); setStatusFilter(''); setRegionFilter(''); setPhoneFilter(''); setTypeFilter([]);
-    setQualityFilter(''); setAssignmentFilter(''); setWebsiteFilter(''); setWebsiteReasonFilter(''); setHistoryFilter(''); setTagFilter(''); setContactFilter(''); setSocialFilter('');
+    setQualityFilter(''); setAssignmentFilter(''); setWebsiteFilter(''); setHistoryFilter(''); setTagFilter(''); setContactFilter(''); setSocialFilter('');
   };
   const { confirm, confirmUi } = useConfirm();
   const [showWebsiteChecks, setShowWebsiteChecks] = useState(false);
@@ -295,7 +294,6 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
     let q = query;
     if (websiteFilter === 'working' || websiteFilter === 'not_working') q = q.eq('website_status', websiteFilter);
     if (websiteFilter === 'unchecked') q = q.not('website', 'is', null).is('website_checked_at', null).is('website_status', null);
-    if (websiteReasonFilter) q = q.eq('website_check_category', websiteReasonFilter);
     // 066: was_distributed = the lead came back after its employee was deleted; unassigned = it is back in the regular list
     if (historyFilter === 'previous') q = q.is('was_distributed', true).is('assigned_to', null);
     if (historyFilter === 'fresh') q = q.not('was_distributed', 'is', true);
@@ -341,7 +339,7 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
     const loadedUsers = (userRows ?? []).map(mapUser);
 
     const q = debouncedSearch.replace(/[%,()]/g, ' ').trim();
-    const otherFilters = Boolean(q || socialFilter || statusFilter || regionFilter || phoneFilter || typeFilter.length || qualityFilter || websiteFilter || websiteReasonFilter || historyFilter || tagFilter || contactFilter || emailFilter || segmentFilter || domainAgeFilter || adsFilter || contactDateFilter || channelFilter || repliedFilter || interestedFilter || followUpFilter);
+    const otherFilters = Boolean(q || socialFilter || statusFilter || regionFilter || phoneFilter || typeFilter.length || qualityFilter || websiteFilter || historyFilter || tagFilter || contactFilter || emailFilter || segmentFilter || domainAgeFilter || adsFilter || contactDateFilter || channelFilter || repliedFilter || interestedFilter || followUpFilter);
     // With no filters (or only "Not distributed") the total comes from get_leads_counts, so skip the slow count.
     const countFromRpc = !otherFilters && (assignmentFilter === '' || assignmentFilter === 'unassigned');
 
@@ -389,7 +387,7 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
   useEffect(() => {
     loadData(0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [debouncedSearch, statusFilter, regionFilter, phoneFilter, typeFilter.join(','), typeMatchAll, qualityFilter, assignmentFilter, websiteFilter, websiteReasonFilter, historyFilter, tagFilter, contactFilter, emailFilter, segmentFilter, socialFilter, domainAgeFilter, adsFilter, contactDateFilter, channelFilter, repliedFilter, interestedFilter, followUpFilter]);
+  }, [debouncedSearch, statusFilter, regionFilter, phoneFilter, typeFilter.join(','), typeMatchAll, qualityFilter, assignmentFilter, websiteFilter, historyFilter, tagFilter, contactFilter, emailFilter, segmentFilter, socialFilter, domainAgeFilter, adsFilter, contactDateFilter, channelFilter, repliedFilter, interestedFilter, followUpFilter]);
 
   // Live updates: when anyone changes a lead or a user, this page refreshes by itself
   useRealtimeRefresh(['leads', 'users'], () => loadData(page, true));
@@ -902,7 +900,6 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
         <Select value={qualityFilter} onChange={setQualityFilter} options={QUALITY_FILTER_OPTIONS} className="w-40" />
         <Select value={phoneFilter} onChange={setPhoneFilter} options={PHONE_FILTER_OPTIONS} className="w-36" />
         <Select value={websiteFilter} onChange={setWebsiteFilter} options={WEBSITE_STATUS_FILTER_OPTIONS} className="w-44" />
-        <Select value={websiteReasonFilter} onChange={setWebsiteReasonFilter} options={WEBSITE_REASON_FILTER_OPTIONS} className="w-52" />
         <Select value={assignmentFilter} onChange={setAssignmentFilter} options={distributionOptions} className="w-52" />
         <Select value={historyFilter} onChange={setHistoryFilter} options={HISTORY_FILTER_OPTIONS} className="w-44" />
         <Select value={emailFilter} onChange={setEmailFilter} options={EMAIL_FILTER_OPTIONS} className="w-44" />

@@ -60,6 +60,7 @@ import WhatsAppButton from "../shared/WhatsAppButton"
 import { LeadReportButton } from "../shared/LeadReportButton"
 import { COUNTRY_FILTER_OPTIONS_EN } from "../../lib/countries"
 import { DOMAIN_AGE_COLUMNS, DOMAIN_AGE_FILTER_OPTIONS, DomainAgeBadge, applyDomainAgeFilter } from "../shared/LeadDomainAge"
+import { ADS_PIXELS_COLUMNS, ADS_PIXELS_FILTER_OPTIONS, AdsPixelsBadge, applyAdsPixelsFilter } from "../shared/LeadAdsPixels"
 import {
   SOCIAL_FILTER_OPTIONS,
   SocialCell,
@@ -79,6 +80,8 @@ const QUEUE_COLUMNS =
   SOCIAL_COLUMNS + ", " +
   // 108: عمر الدومين — لازم يتجاب مع الصف عشان الشارة والفلتر يشتغلو
   DOMAIN_AGE_COLUMNS + ", " +
+  // 113: البكسلات الإعلانية — لازم تتجاب مع الصف عشان الشارة والفلتر يشتغلو
+  ADS_PIXELS_COLUMNS + ", " +
   CONTACT_COLUMNS
 
 /** The three closing statuses: a client with one of them has left the active queue. */
@@ -201,6 +204,8 @@ export default function TelesalesDashboard({ userId, role = "telesales" }: Props
   const [socialFilter, setSocialFilter] = useState("")
   // 108: عمر الدومين — الفلتر في الداتابيز
   const [domainAgeFilter, setDomainAgeFilter] = useState("")
+  // 113: البكسلات الإعلانية — فلتر في الداتابيز
+  const [adsFilter, setAdsFilter] = useState("")
   /** 102: العميل المفتوح له مودال حسابات السوشيال */
   const [socialLead, setSocialLead] = useState<TelesalesLead | null>(null)
   // "تواصلت" marks (070)
@@ -241,6 +246,7 @@ export default function TelesalesDashboard({ userId, role = "telesales" }: Props
     if (needsMeetingFilter) q = q.eq("needs_meeting", true)
     q = applySocialFilter(q, socialFilter)
     q = applyDomainAgeFilter(q, domainAgeFilter)
+    q = applyAdsPixelsFilter(q, adsFilter)
     if (myContactIds) {
       // No marks at all: "contacted" matches nothing, "not contacted" matches everything.
       if (contactFilter === "yes") q = q.in("id", myContactIds.length ? myContactIds : [NO_ROW_ID])
@@ -266,6 +272,7 @@ export default function TelesalesDashboard({ userId, role = "telesales" }: Props
     needsMeetingFilter,
     socialFilter,
     domainAgeFilter,
+    adsFilter,
     contactFilter,
     tab,
     contactF.key,
@@ -374,6 +381,8 @@ export default function TelesalesDashboard({ userId, role = "telesales" }: Props
             customerNumber: row.customer_number ?? undefined,
 
             website: row.website ?? undefined,
+            adsPixels: row.ads_pixels ?? null,
+            adsNetworks: Array.isArray(row.ads_networks) ? row.ads_networks : null,
             domainRegisteredAt: row.domain_registered_at ?? null,
             domainAgeSource: row.domain_age_source ?? null,
             domainNote: row.domain_note ?? null,
@@ -1148,6 +1157,12 @@ export default function TelesalesDashboard({ userId, role = "telesales" }: Props
           className="w-44"
         />
         <Select
+          value={adsFilter}
+          onChange={setAdsFilter}
+          options={ADS_PIXELS_FILTER_OPTIONS}
+          className="w-44"
+        />
+        <Select
           value={socialFilter}
           onChange={setSocialFilter}
           options={SOCIAL_FILTER_OPTIONS}
@@ -1309,6 +1324,9 @@ export default function TelesalesDashboard({ userId, role = "telesales" }: Props
                       domain_age_source: lead.domainAgeSource,
                       domain_note: lead.domainNote,
                     }}
+                  />
+                  <AdsPixelsBadge
+                    row={{ ads_pixels: lead.adsPixels, ads_networks: lead.adsNetworks }}
                   />
                 </div>
               </Td>

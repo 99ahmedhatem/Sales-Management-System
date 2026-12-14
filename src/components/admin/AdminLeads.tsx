@@ -13,6 +13,7 @@ import { usePersistentState } from '../../hooks/usePersistentState';
 import { EditablePhoneCell, LeadEmail, WebsiteStatusToggle } from '../shared/LeadRowControls';
 import { SOCIAL_FILTER_OPTIONS, SOCIAL_PRIORITY, SocialCell, SocialEditModal, applySocialFilter, socialMapOf } from '../shared/LeadSocial';
 import { DOMAIN_AGE_FILTER_OPTIONS, DomainAgeBadge, applyDomainAgeFilter } from '../shared/LeadDomainAge';
+import { ADS_PIXELS_FILTER_OPTIONS, AdsPixelsBadge, applyAdsPixelsFilter } from '../shared/LeadAdsPixels';
 import { exportRowsToExcel } from '../shared/exportExcel';
 import { SelectFirstN, fetchAllPages, fetchLeadsByIds } from '../shared/LeadSelection';
 import DistributeLeadsModal, { QUALITY_FILTER_OPTIONS, REGION_OPTIONS } from '../shared/DistributeLeadsModal';
@@ -103,6 +104,8 @@ function mapLead(row: any): Lead {
     emailSource: row.email_source ?? undefined,
     emailEnrichNote: row.email_enrich_note ?? undefined,
     isB2b: row.is_b2b ?? undefined,
+    adsPixels: row.ads_pixels ?? null,
+    adsNetworks: Array.isArray(row.ads_networks) ? row.ads_networks : null,
     domainRegisteredAt: row.domain_registered_at ?? null,
     domainAgeSource: row.domain_age_source ?? null,
     domainNote: row.domain_note ?? null,
@@ -182,6 +185,8 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
   const [socialFilter, setSocialFilter] = usePersistentState('leads.social', '');
   // 108: عمر الدومين — الفلتر في الداتابيز زي باقي فلاتر القايمة
   const [domainAgeFilter, setDomainAgeFilter] = usePersistentState('leads.domainAge', '');
+  // 113: البكسلات الإعلانية — الفلتر في الداتابيز زي باقي فلاتر القايمة
+  const [adsFilter, setAdsFilter] = usePersistentState('leads.adsPixels', '');
   // Tag (064): set in Lead discovery; '__none__' = clients without a tag
   const [tagFilter, setTagFilter] = usePersistentState('leads.tag', '');
   // "تواصلت" (070): '' | 'yes' | 'no' — contacted by anyone
@@ -194,7 +199,7 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
         .map(r => ({ value: r.tag, label: `${r.tag} (${r.leads})` })));
     });
   }, []);
-  const hasFilters = !!(search.trim() || statusFilter || regionFilter || phoneFilter || typeFilter.length || qualityFilter || assignmentFilter || websiteFilter || websiteReasonFilter || historyFilter || tagFilter || contactFilter || emailFilter || segmentFilter || socialFilter || domainAgeFilter || contactDateFilter || channelFilter || repliedFilter || interestedFilter || followUpFilter);
+  const hasFilters = !!(search.trim() || statusFilter || regionFilter || phoneFilter || typeFilter.length || qualityFilter || assignmentFilter || websiteFilter || websiteReasonFilter || historyFilter || tagFilter || contactFilter || emailFilter || segmentFilter || socialFilter || domainAgeFilter || adsFilter || contactDateFilter || channelFilter || repliedFilter || interestedFilter || followUpFilter);
   const clearFilters = () => {
     setSearch(''); setStatusFilter(''); setRegionFilter(''); setPhoneFilter(''); setTypeFilter([]);
     setQualityFilter(''); setAssignmentFilter(''); setWebsiteFilter(''); setWebsiteReasonFilter(''); setHistoryFilter(''); setTagFilter(''); setContactFilter(''); setSocialFilter('');
@@ -319,6 +324,7 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
     if (segmentFilter === 'b2c') q = q.eq('is_b2b', false);
     q = applySocialFilter(q, socialFilter);
     q = applyDomainAgeFilter(q, domainAgeFilter);
+    q = applyAdsPixelsFilter(q, adsFilter);
     if (qualityFilter) q = q.eq('data_quality', qualityFilter);
     q = applyWebsiteFilters(q);
     q = applyDistributionFilter(q, assignmentFilter, filterUsers);
@@ -335,7 +341,7 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
     const loadedUsers = (userRows ?? []).map(mapUser);
 
     const q = debouncedSearch.replace(/[%,()]/g, ' ').trim();
-    const otherFilters = Boolean(q || socialFilter || statusFilter || regionFilter || phoneFilter || typeFilter.length || qualityFilter || websiteFilter || websiteReasonFilter || historyFilter || tagFilter || contactFilter || emailFilter || segmentFilter || domainAgeFilter || contactDateFilter || channelFilter || repliedFilter || interestedFilter || followUpFilter);
+    const otherFilters = Boolean(q || socialFilter || statusFilter || regionFilter || phoneFilter || typeFilter.length || qualityFilter || websiteFilter || websiteReasonFilter || historyFilter || tagFilter || contactFilter || emailFilter || segmentFilter || domainAgeFilter || adsFilter || contactDateFilter || channelFilter || repliedFilter || interestedFilter || followUpFilter);
     // With no filters (or only "Not distributed") the total comes from get_leads_counts, so skip the slow count.
     const countFromRpc = !otherFilters && (assignmentFilter === '' || assignmentFilter === 'unassigned');
 
@@ -383,7 +389,7 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
   useEffect(() => {
     loadData(0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [debouncedSearch, statusFilter, regionFilter, phoneFilter, typeFilter.join(','), typeMatchAll, qualityFilter, assignmentFilter, websiteFilter, websiteReasonFilter, historyFilter, tagFilter, contactFilter, emailFilter, segmentFilter, socialFilter, domainAgeFilter, contactDateFilter, channelFilter, repliedFilter, interestedFilter, followUpFilter]);
+  }, [debouncedSearch, statusFilter, regionFilter, phoneFilter, typeFilter.join(','), typeMatchAll, qualityFilter, assignmentFilter, websiteFilter, websiteReasonFilter, historyFilter, tagFilter, contactFilter, emailFilter, segmentFilter, socialFilter, domainAgeFilter, adsFilter, contactDateFilter, channelFilter, repliedFilter, interestedFilter, followUpFilter]);
 
   // Live updates: when anyone changes a lead or a user, this page refreshes by itself
   useRealtimeRefresh(['leads', 'users'], () => loadData(page, true));
@@ -560,6 +566,8 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
         EMAIL: row.email ?? '',
         WEBSITE: row.website ?? '',
         // 108: التاريخ والمصدر مع بعض — رقم من غير مصدره مش معلومة كاملة
+        'AD PIXELS': row.ads_pixels ?? '',
+        'AD NETWORKS': Array.isArray(row.ads_networks) ? row.ads_networks.join(' | ') : '',
         'DOMAIN REGISTERED': row.domain_registered_at ?? '',
         'DOMAIN AGE SOURCE': row.domain_age_source === 'ssl_first_cert' ? 'تقديري (أول شهادة SSL)'
           : row.domain_age_source ? 'مضبوط (سجل النطاقات)'
@@ -906,6 +914,7 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
         <Select value={segmentFilter} onChange={setSegmentFilter} options={SEGMENT_FILTER_OPTIONS} className="w-40" />
         <Select value={socialFilter} onChange={setSocialFilter} options={SOCIAL_FILTER_OPTIONS} className="w-48" />
         <Select value={domainAgeFilter} onChange={setDomainAgeFilter} options={DOMAIN_AGE_FILTER_OPTIONS} className="w-44" />
+        <Select value={adsFilter} onChange={setAdsFilter} options={ADS_PIXELS_FILTER_OPTIONS} className="w-44" />
         {can('leads.export') && (
           <Button variant="secondary" size="sm" disabled={exporting} onClick={exportLeads}>
             {exporting ? t('Exporting...') : selected.length > 0 ? t('Export selected ({n})', { n: selected.length }) : t('Export Excel')}
@@ -997,6 +1006,7 @@ export default function AdminLeads({ userId: myId }: { userId: string }) {
                     <div className="flex flex-col gap-0.5 items-start">
                       <WebsiteLink url={lead.website} className="text-[#a0a0a0] text-xs truncate max-w-40 inline-block" />
                       <DomainAgeBadge row={{ domain_registered_at: lead.domainRegisteredAt, domain_age_source: lead.domainAgeSource, domain_note: lead.domainNote }} />
+                      <AdsPixelsBadge row={{ ads_pixels: lead.adsPixels, ads_networks: lead.adsNetworks }} />
                     </div>
                   </Td>
                   <Td>

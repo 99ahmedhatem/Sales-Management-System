@@ -70,6 +70,9 @@ export interface Lead {
    * instagram · snapchat · tiktok · twitter، والقيمة رابط مطبّع من الداتابيز.
    * ⚠ فيه Lead تاني في data/mockData.ts — أي حقل جديد لازم يتضاف في الاتنين.
    */
+  /** 113: بكسلات الإعلانات المرصودة على الموقع. ⚠ بكسل مركّب، مش حملة شغّالة. */
+  adsPixels?: number | null
+  adsNetworks?: string[] | null
   /** 108: عمر الدومين — بيتقرا من WHOIS/RDAP، أو تقديري من أول شهادة SSL للدومين السعودي */
   domainRegisteredAt?: string | null
   domainAgeSource?: string | null

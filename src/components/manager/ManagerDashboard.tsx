@@ -9,6 +9,7 @@ import { Avatar, Button, RoleBadge, Card, KpiCard, Modal, Pagination, SearchInpu
 import { EditablePhoneCell, LeadEmail, WebsiteStatusToggle } from '../shared/LeadRowControls';
 import { SOCIAL_FILTER_OPTIONS, SocialCell, SocialEditModal, applySocialFilter, socialMapOf } from '../shared/LeadSocial';
 import { DOMAIN_AGE_FILTER_OPTIONS, DomainAgeBadge, applyDomainAgeFilter } from '../shared/LeadDomainAge';
+import { ADS_PIXELS_FILTER_OPTIONS, AdsPixelsBadge, applyAdsPixelsFilter } from '../shared/LeadAdsPixels';
 import { SelectFirstN, fetchAllPages } from '../shared/LeadSelection';
 import { QUALITY_FILTER_OPTIONS, REGION_OPTIONS } from '../shared/DistributeLeadsModal';
 import { EMAIL_FILTER_OPTIONS, PHONE_FILTER_OPTIONS, SEGMENT_FILTER_OPTIONS, STATUS_FILTER_OPTIONS } from '../shared/leadFilterOptions';
@@ -109,6 +110,8 @@ export default function ManagerDashboard({ userId }: Props) {
   const [socialFilter, setSocialFilter] = useState('');
   // 108: عمر الدومين — الفلتر في الداتابيز
   const [domainAgeFilter, setDomainAgeFilter] = useState('');
+  // 113: البكسلات الإعلانية — فلتر في الداتابيز
+  const [adsFilter, setAdsFilter] = useState('');
   /** 102: العميل المفتوح له مودال حسابات السوشيال */
   const [socialLead, setSocialLead] = useState<Lead | null>(null);
   // 073: contact tracking — the five filters run in the database, the row state in its own map
@@ -241,6 +244,7 @@ export default function ManagerDashboard({ userId }: Props) {
     if (segmentFilter === 'b2c') q = q.eq('is_b2b', false);
     q = applySocialFilter(q, socialFilter);
     q = applyDomainAgeFilter(q, domainAgeFilter);
+    q = applyAdsPixelsFilter(q, adsFilter);
     q = applyContactFilters(q, contactF.filters);
     return q;
   };
@@ -251,7 +255,7 @@ export default function ManagerDashboard({ userId }: Props) {
     return () => clearTimeout(timer);
   }, [leadSearch]);
 
-  const filtersKey = [debouncedSearch, leadStatus, leadCountry, leadTypeFilter.join(','), typeMatchAll, leadQuality, leadPhone, websiteFilter, websiteReasonFilter, distribution, emailFilter, segmentFilter, socialFilter, domainAgeFilter, contactF.key].join('|');
+  const filtersKey = [debouncedSearch, leadStatus, leadCountry, leadTypeFilter.join(','), typeMatchAll, leadQuality, leadPhone, websiteFilter, websiteReasonFilter, distribution, emailFilter, segmentFilter, socialFilter, domainAgeFilter, adsFilter, contactF.key].join('|');
   useEffect(() => setLeadPage(0), [filtersKey]);
 
   // The leads table: filtered and paged on the server
@@ -592,6 +596,7 @@ export default function ManagerDashboard({ userId }: Props) {
           <Select value={segmentFilter} onChange={setSegmentFilter} options={SEGMENT_FILTER_OPTIONS} className="w-40" />
           <Select value={socialFilter} onChange={setSocialFilter} options={SOCIAL_FILTER_OPTIONS} className="w-48" />
           <Select value={domainAgeFilter} onChange={setDomainAgeFilter} options={DOMAIN_AGE_FILTER_OPTIONS} className="w-44" />
+          <Select value={adsFilter} onChange={setAdsFilter} options={ADS_PIXELS_FILTER_OPTIONS} className="w-44" />
           <ContactFilterBar filters={contactF.filters} onChange={contactF.set} />
           {hasFilters && <Button variant="ghost" size="sm" onClick={clearFilters}>{t('Clear filters')}</Button>}
           <Button variant="primary" size="sm" onClick={() => { setAddClientError(''); setAddClientOpen(true); }}>{t('+ Add Lead')}</Button>
@@ -634,6 +639,7 @@ export default function ManagerDashboard({ userId }: Props) {
                   <div className="flex flex-col gap-0.5 items-start">
                     <WebsiteLink url={l.website} className="text-[#a0a0a0] text-xs truncate max-w-40 inline-block" />
                     <DomainAgeBadge row={l as never} />
+                    <AdsPixelsBadge row={l as never} />
                   </div>
                 </Td>
                 <Td><WebsiteStatusToggle status={l.websiteStatus} onToggle={nextStatus => toggleWebsiteStatus(l, nextStatus)} /></Td>

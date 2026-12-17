@@ -415,6 +415,28 @@ const clientReportsNavItem: NavItem = {
   ),
 }
 
+// عرض السعر — لكل الموظفين (قرار أحمد: أي حد يقدر يعمل عرض ويشوف عروض الباقين).
+const quotesNavItem: NavItem = {
+  key: "quotes",
+  label: "Quotes",
+  icon: (
+    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 14l2 2 4-4m1 9H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+    </svg>
+  ),
+}
+
+// كتالوج خدمات عرض السعر — الأدمن بس، عشان النصوص تتعدّل من غير نشرة.
+const quoteServicesNavItem: NavItem = {
+  key: "quoteservices",
+  label: "Quote services",
+  icon: (
+    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h7" />
+    </svg>
+  ),
+}
+
 const teamNavItem: NavItem = {
   key: "team",
   label: "Team performance",
@@ -524,15 +546,15 @@ export default function AppShell({ role, userId, onLogout, children }: Props) {
 
   const allNav =
     role === "manager"
-      ? [...roleNav, myQueueNavItem, myMeetingsNavItem, followUpsNavItem, clientReportsNavItem, teamNavItem, attendanceNavItem, packagesNavItem, profileNavItem]
+      ? [...roleNav, myQueueNavItem, myMeetingsNavItem, followUpsNavItem, clientReportsNavItem, quotesNavItem, teamNavItem, attendanceNavItem, packagesNavItem, profileNavItem]
       : role === "admin"
-        ? [...roleNav, myQueueNavItem, myMeetingsNavItem, followUpsNavItem, clientReportsNavItem, teamNavItem, attendanceNavItem, packagesNavItem, whatsappNavItem, discoveryNavItem, competitorsNavItem, permissionsNavItem, profileNavItem]
+        ? [...roleNav, myQueueNavItem, myMeetingsNavItem, followUpsNavItem, clientReportsNavItem, quotesNavItem, teamNavItem, attendanceNavItem, packagesNavItem, whatsappNavItem, discoveryNavItem, competitorsNavItem, permissionsNavItem, quoteServicesNavItem, profileNavItem]
         : role === "telesales"
-          ? [...roleNav, myMeetingsNavItem, followUpsNavItem, clientReportsNavItem, earningsNavItem, packagesNavItem, profileNavItem]
+          ? [...roleNav, myMeetingsNavItem, followUpsNavItem, clientReportsNavItem, quotesNavItem, earningsNavItem, packagesNavItem, profileNavItem]
           : role === "sales_telesales"
             ? // Sales + telesales (065): the telesales queue + the sales meetings and contracts
-              [...telesalesNav, ...salesNav, followUpsNavItem, clientReportsNavItem, earningsNavItem, packagesNavItem, profileNavItem]
-            : [...roleNav, followUpsNavItem, clientReportsNavItem, earningsNavItem, packagesNavItem, profileNavItem]
+              [...telesalesNav, ...salesNav, followUpsNavItem, clientReportsNavItem, quotesNavItem, earningsNavItem, packagesNavItem, profileNavItem]
+            : [...roleNav, followUpsNavItem, clientReportsNavItem, quotesNavItem, earningsNavItem, packagesNavItem, profileNavItem]
 
   // Packages: admin manages them (packages.manage); other roles get a read-only list (packages.view, 047).
   const nav = allNav.filter((item) => {

@@ -50,6 +50,14 @@ function textToBlocks(text: string): QuoteServiceBlock[] {
   return out.filter(b => b.h || (b.items ?? []).length);
 }
 
+/** «1 أقسام» بتقرا غلط — العربي بيعدّ بصيغ مختلفة حسب الرقم. */
+function plural(n: number, one: string, two: string, few: string, many: string): string {
+  if (n === 1) return one;
+  if (n === 2) return two;
+  if (n >= 3 && n <= 10) return n + ' ' + few;
+  return n + ' ' + many;
+}
+
 function emptyForm(): Form {
   return { code: '', title_ar: '', latin: '', tagline_ar: '', deliverable_ar: '', sort: '100', is_active: true, body: '' };
 }
@@ -160,8 +168,11 @@ export default function AdminQuoteServices() {
                 </div>
                 {r.tagline_ar && <p className="text-sm text-neutral-400">{r.tagline_ar}</p>}
                 <p className="text-xs text-neutral-500">
-                  {(r.blocks ?? []).length} {t('sections')} ·{' '}
-                  {(r.blocks ?? []).reduce((n, b) => n + (b.items ?? []).length, 0)} {t('points')}
+                  {plural((r.blocks ?? []).length, 'قسم واحد', 'قسمين', 'أقسام', 'قسم')} ·{' '}
+                  {plural(
+                    (r.blocks ?? []).reduce((n, b) => n + (b.items ?? []).length, 0),
+                    'نقطة واحدة', 'نقطتين', 'نقاط', 'نقطة',
+                  )}
                 </p>
                 <div className="flex justify-end">
                   <Button variant="secondary" size="sm" onClick={() => openRow(r)}>{t('Edit')}</Button>

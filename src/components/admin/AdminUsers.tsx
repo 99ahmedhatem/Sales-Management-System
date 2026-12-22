@@ -27,12 +27,7 @@ function mapUser(row: any): User {
   };
 }
 
-// workspaceAdmin (118–125): أدمن المساحة بيشوف الشاشة دي عشان يتابع ناسه، بس
-// **مش بيضيف مستخدمين ولا بيدخل على حساب حد**. أحمد: «المفروض إني أنا اللي
-// بضيف بس، ولو في حد تبعه أنا اللي أحطه تحته».
-// ⚠ ده إخفاء من الواجهة. المنع الحقيقي في الداتابيز: admin-create-user بتشيّك
-//   my_role()='admin' و start_impersonation كمان — ودوره manager فمرفوض.
-export default function AdminUsers({ userId: myId, workspaceAdmin = false }: { userId: string; workspaceAdmin?: boolean }) {
+export default function AdminUsers({ userId: myId }: { userId: string }) {
   const { t, lang } = useI18n();
   const openProfile = useProfileViewer();
   useOnlineTick(); // re-render every 30s so a dot goes grey without a reload
@@ -371,9 +366,7 @@ export default function AdminUsers({ userId: myId, workspaceAdmin = false }: { u
           <h1 className="text-white text-2xl font-bold">{t('Users')}</h1>
           <p className="text-[#6b6b6b] text-sm mt-0.5">{t('{a} active · {b} total', { a: users.filter(u => u.status === 'active').length, b: users.length })}</p>
         </div>
-        {!workspaceAdmin && (
-          <Button variant="primary" size="sm" onClick={() => setAddModal(true)}>{t('+ Add User')}</Button>
-        )}
+        <Button variant="primary" size="sm" onClick={() => setAddModal(true)}>{t('+ Add User')}</Button>
       </div>
 
       <div className="flex gap-1 bg-[#1a1a1a] rounded-lg p-1 w-fit">
@@ -451,7 +444,7 @@ export default function AdminUsers({ userId: myId, workspaceAdmin = false }: { u
               <Td><span className="font-mono text-xs text-[#6b6b6b]">{u.lastLogin ? u.lastLogin.slice(0, 10) : t('Never')}</span></Td>
               <Td>
                 <div className="flex items-center gap-1" onClick={event => event.stopPropagation()}>
-                  {u.role !== 'admin' && !workspaceAdmin && (
+                  {u.role !== 'admin' && (
                     <Button variant="secondary" size="sm" disabled={!!entering} onClick={() => void enterAs(u)}>
                       {entering === u.id ? t('Entering…') : t('Enter their system')}
                     </Button>
@@ -468,11 +461,7 @@ export default function AdminUsers({ userId: myId, workspaceAdmin = false }: { u
             </Tr>
           ))}
         </Table>
-        {filtered.length === 0 && (
-          workspaceAdmin
-            ? <EmptyState message="No users here yet." />
-            : <EmptyState message="No users here yet." actionLabel="+ Add User" onAction={() => setAddModal(true)} />
-        )}
+        {filtered.length === 0 && <EmptyState message="No users here yet." actionLabel="+ Add User" onAction={() => setAddModal(true)} />}
       </Card>
       </>}
 

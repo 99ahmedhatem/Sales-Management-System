@@ -550,6 +550,9 @@ interface Props {
 // فبترفضه أصلاً. لما تتفلتر، شيل المفتاح من هنا.
 const NOT_FOR_WORKSPACE_ADMIN = new Set([
   "insights", "activity", "audit", "reports", "discovery", "competitors", "permissions",
+  // إدارة المستخدمين للأدمن الأساسي بس — أحمد: «أنا اللي بضيف بس، ولو في حد
+  // تبعه أنا اللي أحطه تحته».
+  "users",
 ])
 
 export default function AppShell({ role, userId, workspaceAdmin = false, onLogout, children }: Props) {

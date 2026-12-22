@@ -290,9 +290,10 @@ export default function App() {
     <PermissionsProvider role={session.role} userId={session.userId}>
     <AppOverlaysProvider role={session.role}>
     <AppShell
-      key={session.role}
+      key={`${session.role}:${session.workspaceAdmin}`}
       role={session.role}
       userId={session.userId}
+      workspaceAdmin={session.workspaceAdmin}
       onLogout={async () => { await supabase.rpc('go_offline'); await supabase.auth.signOut(); }}
     >
       {(page) => (

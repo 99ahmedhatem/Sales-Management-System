@@ -534,12 +534,25 @@ interface Props {
 
   userId: string
 
+  // مساحات العمل (118–122): أدمن المساحة بيوصله role = "admin" عشان شاشات
+  // الأدمن تظهر، بس دوره في الداتابيز لسه manager. فالشاشات اللي بتنده دوال
+  // عامة (الاكتشاف، المنافسين، الصلاحيات، سجل النشاط، التقارير العامة) هترفضه
+  // وهو يشوف رسالة خطأ. فبنشيلها من قايمته بدل ما يلاقي شاشات بايظة.
+  // ⚠ ده إخفاء من القايمة، مش حماية — الحماية في الداتابيز.
+  workspaceAdmin?: boolean
+
   onLogout: () => void
 
   children: (page: string) => ReactNode
 }
 
-export default function AppShell({ role, userId, onLogout, children }: Props) {
+// الشاشات اللي أدمن المساحة ما يشوفهاش: دوالها لسه مش متفلترة بالمساحة،
+// فبترفضه أصلاً. لما تتفلتر، شيل المفتاح من هنا.
+const NOT_FOR_WORKSPACE_ADMIN = new Set([
+  "insights", "activity", "audit", "reports", "discovery", "competitors", "permissions",
+])
+
+export default function AppShell({ role, userId, workspaceAdmin = false, onLogout, children }: Props) {
   const { t, lang } = useI18n()
 
   // سكرول ناعم للصفحة كلها — بيتقفل لوحده على الموبايل ومع prefers-reduced-motion
@@ -568,8 +581,12 @@ export default function AppShell({ role, userId, onLogout, children }: Props) {
               [...telesalesNav, ...salesNav, followUpsNavItem, clientReportsNavItem, quotesNavItem, earningsNavItem, packagesNavItem, profileNavItem]
             : [...roleNav, followUpsNavItem, clientReportsNavItem, quotesNavItem, earningsNavItem, packagesNavItem, profileNavItem]
 
+  const visibleNav = workspaceAdmin
+    ? allNav.filter((item) => !NOT_FOR_WORKSPACE_ADMIN.has(item.key))
+    : allNav
+
   // Packages: admin manages them (packages.manage); other roles get a read-only list (packages.view, 047).
-  const nav = allNav.filter((item) => {
+  const nav = visibleNav.filter((item) => {
     const needed = item.key === "packages" && role !== "admin" ? "packages.view" : PAGE_PERMISSIONS[item.key]
     if (!needed) return true
     return permissionsLoading || can(needed)

@@ -27,6 +27,7 @@ const FollowUps = lazy(() => import("./components/shared/FollowUps"))
 const ClientReports = lazy(() => import("./components/shared/ClientReports"))
 const Quotes = lazy(() => import("./components/shared/Quotes"))
 const AdminQuoteServices = lazy(() => import("./components/admin/AdminQuoteServices"))
+const AdminFxRates = lazy(() => import("./components/admin/AdminFxRates"))
 const Attendance = lazy(() => import("./components/shared/Attendance"))
 
 const AdminLeads = lazy(() => import("./components/admin/AdminLeads"))
@@ -78,6 +79,10 @@ const MeetingRequestsManagement = lazy(
 )
 
 interface AppSession {
+  // ⚠ For a workspace admin this is "admin" so the admin screens render, while
+  // users.role in the database stays "manager". The database is the security
+  // layer: every global admin function checks my_role() and refuses him by
+  // itself. Read dbRole below when you need the real one.
   role: Role
 
   // The effective user: the person an admin is browsing as (View as), otherwise the signed-in user
@@ -87,6 +92,15 @@ interface AppSession {
   effectiveName: string
   realName: string
   realRole: Role | null
+
+  // Workspaces (118–120): the real database role, plus which workspace this user
+  // belongs to. workspaceAdmin = admin inside his own workspace only.
+  dbRole: Role
+  workspaceAdmin: boolean
+  superAdmin: boolean
+  workspaceId: string | null
+  workspaceName: string | null
+  baseCurrency: string
 }
 
 interface EffectiveProfile {
@@ -96,6 +110,11 @@ interface EffectiveProfile {
   real_name: string | null
   real_role: Role | null
   impersonating: boolean
+  is_workspace_admin?: boolean | null
+  is_super_admin?: boolean | null
+  workspace_id?: string | null
+  workspace_name?: string | null
+  base_currency?: string | null
 }
 
 export default function App() {
@@ -115,8 +134,16 @@ export default function App() {
     if (effError) console.warn("Effective profile lookup failed:", effError.message)
 
     if (effective?.id) {
+      const workspaceAdmin = !!effective.is_workspace_admin
       setSession({
-        role: effective.role,
+        // A workspace admin gets the admin screens; his database role does not change.
+        role: workspaceAdmin ? "admin" : effective.role,
+        dbRole: effective.role,
+        workspaceAdmin,
+        superAdmin: !!effective.is_super_admin,
+        workspaceId: effective.workspace_id ?? null,
+        workspaceName: effective.workspace_name ?? null,
+        baseCurrency: effective.base_currency ?? "SAR",
         userId: effective.id,
         impersonating: !!effective.impersonating,
         effectiveName: effective.full_name,
@@ -153,8 +180,15 @@ export default function App() {
     }
 
     if (profile) {
+      const workspaceAdmin = !!profile.is_workspace_admin
       setSession({
-        role: profile.role,
+        role: workspaceAdmin ? "admin" : profile.role,
+        dbRole: profile.role,
+        workspaceAdmin,
+        superAdmin: !!profile.is_super_admin,
+        workspaceId: profile.workspace_id ?? null,
+        workspaceName: null, // this fallback path reads users only, with no workspaces join
+        baseCurrency: "SAR",
         userId: profile.id,
         impersonating: false,
         effectiveName: profile.full_name ?? "",
@@ -277,6 +311,7 @@ export default function App() {
           {page === "clientreports" && <ClientReports />}
           {page === "quotes" && <Quotes />}
           {page === "quoteservices" && session.role === "admin" && <AdminQuoteServices />}
+          {page === "fxrates" && session.role === "admin" && <AdminFxRates />}
           {page === "attendance" && <Attendance />}
           {(session.role === "admin" || session.role === "manager") && page === "team" && (
             <TeamPerformance mode="team" userId={session.userId} role={session.role} />

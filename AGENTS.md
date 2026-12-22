@@ -8,7 +8,7 @@ Stack: React 19 + Vite + Tailwind v4 + TypeScript · Supabase (Postgres, Auth, R
 
 Before writing any query or RPC call, open `supabase/migrations/*.sql` and use the **exact** table, column and function names there. **Never invent a column or RPC name.** If something you need doesn't exist, add a new numbered migration file (`009_...sql`) and tell the user to run it. Past bug: the UI queried `deals.sales_user_id` / `meeting_requests.assigned_sales_id` while the live DB had different names, so every screen failed.
 
-Migration order: `supabase-setup.sql` (base) → `000b` → `001_packages` → `004_meetings` → `005_meeting_requests` → `006_deals` → `007_contract_reviews` → `008_money_commissions_payroll` → `009_management_tools` → `010_performance_security` → `011_repair` → `012_users_rls` → `013_leads_counts` → `014_repair_fixes` → `015_lead_status_counts` → `016_audit_everything` → `017_worked_clients_count` → `018_team_performance` → `020_reports_summary` → `021_edit_user` → `022_client_lookup` → `023_target_progress` → `024_lock_anon` → `025_target_progress` → `026_fix_website_unique` → `027_fix_profiles_fk` → `028_distribute_bulk` → `029_distribute_region_fix` → `030_manager_distribute_own` → `031_distribute_exact_log` → `032_auto_distribution` → `033_website_check` → `034_lead_card` → `035_whatsapp_installments_profile` → `036_push_email` → `037_permissions` → `038_lead_card_fixes` → `039_admin_full_access` → `040_seed_packages` → `041_client_comments_columns` → `042_lead_discovery` → `043_discovery_simple` → `044_discovery_fix` → `045_discovery_no_operators` → `046_discovery_any_site` → `047_packages_view` → (048, 049 not in the repo yet) → `050_notification_type_system` → `051_comment_notification_type` → `052_leads_rls_initplan` (already applied) → `053_discovery_nolock_strict` (pasted as "056"; needs pg_cron ≥ 1.5) → `054_approve_discovery_type` → `055_manager_closer_commission` (pasted as "059") → `056_custom_deal_meeting_snapshot` → `057_meeting_requests_snapshot` (pasted as "060") → `058_admin_manager_own_work` (pasted as "061") → `059_fix_admin_closer_and_booked_by_id` → `060_deal_closes_meetings` (pasted as "supabase-062") → (061 reserved for `061_package_manager_access`) → `062_delete_user_releases_leads` (pasted as "066") → `063_delete_leads_without_website` (one-time data cleanup, run step by step; not in RUN_PENDING) → `064_discovery_notes_and_tags` → `065_sales_telesales_role` → `066_fill_missing_phones_skip_duplicates` → `067_one_client_per_website` (run on its own: preview → backup → merge; after it `website_key` is always `site_key(website)`, set by a trigger) → `068_websites_open_home_page` (already applied; every saved website becomes the home page `site_home(website)`, same trigger; new website check category `store_closed`) → `069_repair_dash_urls` (run on its own after 068: PART 1 preview → PART 2; `repair_dash_url()` fixes links whose "-" became "/" (`enjoy/driving.com.sa` → `enjoy-driving.com.sa`), merges a repaired link into an existing client, and the `leads_site_key` trigger now repairs before `site_home`) → `070_contacted_mark` (already applied) → `071_lead_email_and_b2b` (already applied; saved as the repo's record, safe to re-run) → `072_withdraw_leads` (already applied; saved as the repo's record, safe to re-run) → `073_contact_tracking_and_lead_reports` (already applied; saved as the repo's record, safe to re-run) → `074_user_presence` (already applied; saved as the repo's record, safe to re-run) → `075_wire_follow_up_reminders` (already applied; saved as the repo's record, safe to re-run) → `076_distributed_leads_contact_summary` (already applied; safe to re-run) → `077_leads_contact_summary` (already applied; safe to re-run) → `078_search_my_leads_for_reports` (already applied; safe to re-run) → `079_expire_stale_lead_reports` (already applied; safe to re-run) → `102_lead_social` (already applied) → `103_import_leads_social` (already applied) → `104_social_only_leads` (already applied) → `105_import_merges_social_accounts` (already applied) → `113_lead_ads_pixels` (already applied) → `114_quotes` (already applied) → `115_quote_services_seed` (already applied; **بيرجّع نص الخدمات للأصل، فماتشغّلهوش تاني بعد ما أحمد يعدّل من الشاشة**) → `116_repricing_packages` (already applied; تسعيرة ديسمبر ٢٠٢٦ — الكتالوج بقى ست باقات والباقي **اتعطّل مش اتحذف**، ونسخة احتياطية في `packages_backup_20261218`) → `117_user_delete_orphan_refs` (already applied) (019 is reserved for `019_dedupe_leads`). **The live `get_target_progress_v2` is 025's version (no `kind` column; 023's version is not live).**
+Migration order: `supabase-setup.sql` (base) → `000b` → `001_packages` → `004_meetings` → `005_meeting_requests` → `006_deals` → `007_contract_reviews` → `008_money_commissions_payroll` → `009_management_tools` → `010_performance_security` → `011_repair` → `012_users_rls` → `013_leads_counts` → `014_repair_fixes` → `015_lead_status_counts` → `016_audit_everything` → `017_worked_clients_count` → `018_team_performance` → `020_reports_summary` → `021_edit_user` → `022_client_lookup` → `023_target_progress` → `024_lock_anon` → `025_target_progress` → `026_fix_website_unique` → `027_fix_profiles_fk` → `028_distribute_bulk` → `029_distribute_region_fix` → `030_manager_distribute_own` → `031_distribute_exact_log` → `032_auto_distribution` → `033_website_check` → `034_lead_card` → `035_whatsapp_installments_profile` → `036_push_email` → `037_permissions` → `038_lead_card_fixes` → `039_admin_full_access` → `040_seed_packages` → `041_client_comments_columns` → `042_lead_discovery` → `043_discovery_simple` → `044_discovery_fix` → `045_discovery_no_operators` → `046_discovery_any_site` → `047_packages_view` → (048, 049 not in the repo yet) → `050_notification_type_system` → `051_comment_notification_type` → `052_leads_rls_initplan` (already applied) → `053_discovery_nolock_strict` (pasted as "056"; needs pg_cron ≥ 1.5) → `054_approve_discovery_type` → `055_manager_closer_commission` (pasted as "059") → `056_custom_deal_meeting_snapshot` → `057_meeting_requests_snapshot` (pasted as "060") → `058_admin_manager_own_work` (pasted as "061") → `059_fix_admin_closer_and_booked_by_id` → `060_deal_closes_meetings` (pasted as "supabase-062") → (061 reserved for `061_package_manager_access`) → `062_delete_user_releases_leads` (pasted as "066") → `063_delete_leads_without_website` (one-time data cleanup, run step by step; not in RUN_PENDING) → `064_discovery_notes_and_tags` → `065_sales_telesales_role` → `066_fill_missing_phones_skip_duplicates` → `067_one_client_per_website` (run on its own: preview → backup → merge; after it `website_key` is always `site_key(website)`, set by a trigger) → `068_websites_open_home_page` (already applied; every saved website becomes the home page `site_home(website)`, same trigger; new website check category `store_closed`) → `069_repair_dash_urls` (run on its own after 068: PART 1 preview → PART 2; `repair_dash_url()` fixes links whose "-" became "/" (`enjoy/driving.com.sa` → `enjoy-driving.com.sa`), merges a repaired link into an existing client, and the `leads_site_key` trigger now repairs before `site_home`) → `070_contacted_mark` (already applied) → `071_lead_email_and_b2b` (already applied; saved as the repo's record, safe to re-run) → `072_withdraw_leads` (already applied; saved as the repo's record, safe to re-run) → `073_contact_tracking_and_lead_reports` (already applied; saved as the repo's record, safe to re-run) → `074_user_presence` (already applied; saved as the repo's record, safe to re-run) → `075_wire_follow_up_reminders` (already applied; saved as the repo's record, safe to re-run) → `076_distributed_leads_contact_summary` (already applied; safe to re-run) → `077_leads_contact_summary` (already applied; safe to re-run) → `078_search_my_leads_for_reports` (already applied; safe to re-run) → `079_expire_stale_lead_reports` (already applied; safe to re-run) → `102_lead_social` (already applied) → `103_import_leads_social` (already applied) → `104_social_only_leads` (already applied) → `105_import_merges_social_accounts` (already applied) → `113_lead_ads_pixels` (already applied) → `114_quotes` (already applied) → `115_quote_services_seed` (already applied; **بيرجّع نص الخدمات للأصل، فماتشغّلهوش تاني بعد ما أحمد يعدّل من الشاشة**) → `116_repricing_packages` (already applied; تسعيرة ديسمبر ٢٠٢٦ — الكتالوج بقى ست باقات والباقي **اتعطّل مش اتحذف**، ونسخة احتياطية في `packages_backup_20261218`) → `117_user_delete_orphan_refs` (already applied) → `118_workspaces_core` (already applied) → `119_workspaces_reference_data` (already applied) → `120_workspaces_scoped_functions` (already applied) → `121_money_per_workspace_and_currency` (already applied) → `122_money_functions_scoped` (already applied) (019 is reserved for `019_dedupe_leads`). **The live `get_target_progress_v2` is 025's version (no `kind` column; 023's version is not live).**
 
 **Every database change = a numbered migration file in the repo.** Never run SQL only from a chat / the SQL editor without saving it as the next numbered file in `supabase/migrations/`. If it isn't in the repo, it doesn't exist.
 
@@ -489,6 +489,157 @@ Check that it reaches its turn, not only that it entered the queue.
 وطريقة اختبار الحذف من غير ما يتحذف حد: `do $$ … perform delete_user_account(x);
 raise exception 'ROLLBACK_TEST_OK'; end $$;` — الاستثناء بيرجّع العبارة كلها،
 فلو الرسالة اللي رجعت هي `ROLLBACK_TEST_OK` يبقى الحذف عدّى من غير مشاكل FK.
+
+## مساحات العمل — حساب منفصل جوه نفس السستم (118، 119، 120)
+
+أحمد طلب يشغّل «علي» معاه: نفس السستم ونفس اللوجين، بس داتاه بتاعته، عملاءه
+بتوعه، وأسعاره بتاعته. أحمد أدمن أساسي على كل حاجة، وعلي أدمن على الحتة بتاعته بس.
+
+**الشكل:** جدول `workspaces`، و«انطلاق» هي `is_primary`. كل مستخدم وكل عميل
+وكل باقة/قالب/خدمة/عرض ليهم `workspace_id`. `is_super_admin` على المستخدم =
+بيشوف كل المساحات (أحمد لوحده). `is_workspace_admin` = أدمن جوه مساحته بس.
+
+### ⚠⚠ أكبر فخ في الموضوع كله: الـ RLS مابيشتغلش جوه دوال SECURITY DEFINER
+
+مالك كل الدوال هو `postgres`، و`postgres` عنده `BYPASSRLS`. يعني **كل سياسة RLS
+في السستم مابتتطبقش جوه أي دالة SECURITY DEFINER** — و229 دالة من دوال السستم
+كده. البوابات في 118 و119 بتحمي القراءة المباشرة من PostgREST وبس.
+
+النتيجة العملية: `get_leads_counts()` بتعمل `select count(*) from public.leads`
+من غير أي فلترة، ومحميّة بـ `my_role() = 'admin'` بس. فأول ما تدّي لحد دور
+`admin` هو بيشوف كل الـ 38 ألف عميل، حتى والبوابة شغّالة.
+
+**قايمة اللي لسه مفتوح** (دوال SECURITY DEFINER بتلمس `leads`، بتشيّك
+`my_role()`، ومفيهاش `acting_uid()` — يعني بترجّع داتا عامة):
+
+```sql
+select p.proname
+from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+where n.nspname = 'public' and p.prosecdef
+  and p.prosrc ~* '\m(from|join|update|delete from|into)[[:space:]]+(public\.)?leads\M'
+  and p.prosrc ~* 'my_role\(\)'
+  and not (p.prosrc ~* 'acting_uid\(\)')
+  and not (p.prosrc ~* 'workspace')
+order by 1;
+```
+
+آخر مرة اتشغّلت رجّعت 21 دالة (`get_leads_counts`, `get_lead_status_counts`,
+`count_unassigned_leads`, `get_duplicate_stats`, `get_reports_summary`,
+`get_website_check_stats`, `get_auto_distribution`, `bulk_set_lead_types`,
+`approve_discovery_results`, `competitor_review_list`, `competitor_review_resolve`,
+`discovery_tags`, `domain_age_enqueue`, `fill_missing_phones`, `recheck_website`,
+`restore_competitor`, `set_discovery_results_tag`, `social_fill_phones_from_bio`,
+`social_read_tick`, `get_installments_overview`, `import_leads` — الأخيرة
+اتظبطت في 120). **شغّل الكويري دي قبل ما تدّي أي حد دور `admin`.**
+
+### ليه `is_workspace_admin` بدل دور `admin`
+
+`my_role() = 'admin'` متشيّك في 121 دالة. لو إدّينا علي الدور ده، لازم نفتكر
+نظبّط كل الـ 21 دالة اللي فوق — ولو حد كتب دالة جديدة بعدين، التسريب بيرجع في
+صمت. دي بالظبط مشكلة 117 (قايمة مكتوبة بالإيد بتبوظ مع الوقت).
+
+`is_workspace_admin` بيعكس الافتراضي: علي دوره فاضل `manager`، فأي دالة بتشيّك
+`my_role()='admin'` **بترفضه من نفسها**. والدوال اللي المفروض يوصلها بنكتب فيها
+`my_role() <> 'admin' and not public.is_ws_admin()` واحدة واحدة وبعد اختبار.
+
+### ⚠ المفاتيح الفريدة كانت عامة على السستم كله (119)
+
+`quote_services` مفتاحها الأساسي كان `code` لوحده، و`packages` عندها
+`unique (name)`. يعني أدمن مساحة تانية يعمل خدمة بكود `seo` → الـ
+`on conflict (code) do update` كان **هيعدّل صف «انطلاق»** بدل ما يعمل صف جديد.
+دي كانت هتعدي من غير ما حد ياخد باله خالص. بقت `(workspace_id, code)` و
+`(workspace_id, name)`.
+
+### قاعدة التسليم عند الاستيراد (120)
+
+أحمد: «لو في داتا هو رافعها ومطابقة عندنا — الي عندنا يتحط عليها اسم موزع
+و يتحط عليها اسمو علي»، و«اللي فيها شغل حقيقي تفضل عندنا وتجيلي قايمة بيها».
+
+`import_leads` بقت:
+1. بتستورد في مساحة اللي بينادي بس (`my_workspace()`)، والمطابقة الداخلية كلها
+   متفلترة بالمساحة — من غير كده كان استيراد علي **هيكتب في صفوف أحمد** (ودي
+   كانت بتعدي لأن الدالة SECURITY DEFINER).
+2. بتدوّر على مطابق في مساحة تانية (رقم / موقع / حساب سوشيال):
+   - **مفيهوش شغل** (مفيش اجتماع/طلب اجتماع/صفقة/عقد/تواصل، و`status = 'New'`)
+     → العميل **بينتقل** لمساحة اللي بيرفع، `assigned_to` = هو، `was_distributed = true`.
+     مفيش حذف ولا أرشفة ولا نسخة تانية.
+   - **فيه شغل** → بيفضل مكانه، وبيتسجل في `lead_handovers` بـ `decision = 'kept'`.
+3. كل الحالتين بتتسجل في `lead_handovers` (الأدمن الأساسي بس هو اللي بيقراها).
+
+**⚠ قفل أمان:** لو أكتر من 200 صف **و** أكتر من 40% من الشيت طابقوا عملاء في
+مساحة تانية، الاستيراد بيقف بـ exception. السبب: شيت عُمان التاني كان فيه 1,715
+صف كلهم `google.com/goto?url=…` وكلهم بينضّفوا لـ `google.com` — من غير القفل ده
+كان هينقل كل عملاء `google.com` بتوع أحمد في ضربة واحدة.
+
+## الفلوس والعملات (121، 122)
+
+أحمد: «فلوس الصفقات تكون منفصلة ويكون ليه إنه يرفع الصفقات وبالعملة اللي دخل
+بيها الصفقة»، وبعدها: «لو حد دخل عميل تعب عمان هيحط الفلوس بالعملة العماني
+وهكذا بالنسبة لأي دولة احنا شغالين فيها».
+
+- **عملة الصفقة من بلد العميل.** `lead_currency(lead)` بتقرا `leads.region`
+  الأول (Saudi Arabia → SAR، Oman → OMR، Kuwait → KWD …)، ولو فاضية بترجع لكود
+  الدولة في `leads.phone`، ولو برضه مفيش بترجّع العملة الأساسية للمساحة.
+  `create_deal` بتستخدمها لو اللي بيقفل مادخلش عملة.
+- **المبلغ الأصلي بعملته** في `deals.price_amount` + `deals.currency` +
+  `deals.fx_to_base`، و`deals.price_sar` بقى معناه «بالعملة الأساسية للمساحة»
+  (الاسم ماتغيرش عشان كل التقارير بتقرا منه).
+- `fx_rates(workspace_id, currency, to_base, effective_date)` + `set_fx_rate` +
+  `fx_to_base(ws, currency, date)`. الجدول القديم `exchange_rates` (سعر واحد
+  sar_to_egp) سايب مكانه — `get_payroll` لسه بيستخدمه.
+- `missing_fx_rates()` → العملات اللي عندنا عملاء بيها ومفيش ليها سعر.
+
+**⚠ السستم مابيخترعش سعر صرف.** صفقة بعملة ملهاش سعر مسجّل بتترفض برسالة
+عربية فيها اسم البلد والعملة. ده تغيير سلوك: قبل كده كانت بتتسجّل كأنها ريال
+سعودي غلط. أول ما 121 اتطبّقت كان فيه **صفر** سعر مسجّل، والعملات المطلوبة
+OMR (9,873 عميل) و KWD (393).
+
+### ⚠ اللي اتمسك في الفلوس
+
+1. **`can_access_deal` / `can_view_deal` كانوا `my_role()='admin'` من غير مساحة.**
+   دول البوابة الوحيدة اللي `record_payment` و`confirm_payment` و
+   `create_installment_plan` و`set_deal_commission` بيعتمدوا عليها — خمس دوال
+   كانت هتتفتح مرة واحدة لأدمن أي مساحة.
+2. **`cancel_deal` كانت أدمن-وبس من غير مساحة**، و`approve_deal` كانت بتقبل
+   admin/manager من غير فلترة مساحة.
+3. **`packages` في `create_deal` مكانتش متفلترة**: أي باقة في السستم كانت تنفع
+   لأي عميل. بقت لازم تكون من نفس مساحة العميل.
+
+### ⚠ phone_key مابيعرّفش البلد
+
+`phone_key` بيشيل كود الدولة ويسيب آخر ٩ أرقام (`+96560937154` → `560937154`)،
+فأول نسخة من `lead_currency` قرَت منه ورجّعت SAR لعميل كويتي. بتقرا من
+`l.phone` الكامل، بأطول تطابق لكود الدولة (212 المغرب قبل 21، 20 مصر …).
+**والبلد المكتوبة بتكسب الرقم** — عميل كويتي برقم سعودي يفضل KWD.
+
+وملحوظة جنبها: كون `phone_key` آخر ٩ أرقام معناه إن رقم إماراتي ورقم سعودي
+بنفس آخر ٩ أرقام بيتحسبوا **نفس العميل** (اتمسكت وأنا بعمل داتا اختبار).
+مش مشكلة ظهرت لحد دلوقتي بس خدها في الاعتبار.
+
+### الواجهة: أدمن المساحة بيشوف شاشات الأدمن من غير ما ياخد الدور
+
+كل الواجهة بتشتغل على `session.role === "admin"` (حوالي ٣٠ مكان). فـ
+`get_effective_profile` بقت ترجّع `is_workspace_admin` و`is_super_admin` و
+`workspace_id/name` و`base_currency`، و`App.tsx` بيعمل
+`role: workspaceAdmin ? "admin" : effective.role` ويسيب الدور الحقيقي في
+`session.dbRole`. **الدور في الداتابيز بيفضل `manager`**، فكل دالة عامة بترفضه
+من نفسها. ده مقصود: الواجهة طبقة عرض، والحماية في الداتابيز.
+الدوال اللي اتفتحت له بالظبط (بعد فلترة مساحة): `import_leads`،
+`get_leads_counts`، `get_lead_status_counts`، `count_unassigned_leads`،
+`get_duplicate_stats`، `set_fx_rate`، `create_deal`، `approve_deal`،
+`cancel_deal`، `can_access_deal`، `can_view_deal`.
+
+### اللي لسه ناقص
+
+- باقي دوال التقارير (`get_payroll`, `get_reports_summary`,
+  `get_team_performance`, `get_installments_overview`, `get_target_progress_v2`)
+  لسه مش متفلترة بالمساحة.
+- إعدادات السستم (`app_settings`, `exchange_rates`) لسه عامة للأدمن.
+- دوال إدارة المستخدمين (`delete_user_account`, `admin_update_user`,
+  `set_user_permissions`, `admin_get_user_pay` …) لسه بتشيّك `my_role()='admin'`
+  من غير فلترة مساحة.
+- شاشة «مساحات العمل» للأدمن الأساسي (يعمل مساحة، يعيّن أدمنها، يبدّل العرض).
+- سحب الداتا من لينك جوجل شيت.
 
 ## Management & monitoring tools (migration 009)
 

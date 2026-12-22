@@ -322,7 +322,7 @@ export default function App() {
           )}
           {session.role === "admin" && page === "leads" && <AdminLeads userId={session.userId} />}
           {session.role === "admin" && page === "activity" && <AdminActivity />}
-          {session.role === "admin" && page === "users" && <AdminUsers userId={session.userId} />}
+          {session.role === "admin" && page === "users" && <AdminUsers userId={session.userId} workspaceAdmin={session.workspaceAdmin} />}
           {session.role === "admin" && page === "meetings" && (
             <AdminMeetings userId={session.userId} />
           )}

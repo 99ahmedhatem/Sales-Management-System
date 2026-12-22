@@ -17,12 +17,20 @@ type FxRate = {
 
 type Missing = { currency: string; leads_count: number }
 
+type SyncState = {
+  sent_at: string | null
+  collected_at: string | null
+  last_result: string | null
+  rows_written: number | null
+}
+
 type CountryCurrency = { country: string; currency: string; name_ar: string | null }
 
 export default function AdminFxRates() {
   const [rates, setRates] = useState<FxRate[]>([])
   const [missing, setMissing] = useState<Missing[]>([])
   const [currencies, setCurrencies] = useState<CountryCurrency[]>([])
+  const [sync, setSync] = useState<SyncState | null>(null)
   const [baseCurrency, setBaseCurrency] = useState('SAR')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -41,12 +49,15 @@ export default function AdminFxRates() {
     const profile = await supabase.rpc('get_effective_profile')
     if (profile.data?.base_currency) setBaseCurrency(profile.data.base_currency as string)
 
-    const [r, m, c] = await Promise.all([
+    const [r, m, c, s] = await Promise.all([
       supabase.from('fx_rates').select('id, currency, to_base, effective_date, created_at')
         .order('currency').order('effective_date', { ascending: false }),
       supabase.rpc('missing_fx_rates'),
       supabase.from('country_currencies').select('country, currency, name_ar').order('name_ar'),
+      // الأدمن الأساسي بس هو اللي بيقرا حالة التحديث التلقائي (RLS)
+      supabase.from('fx_sync_state').select('sent_at, collected_at, last_result, rows_written').maybeSingle(),
     ])
+    if (!s.error && s.data) setSync(s.data as SyncState)
 
     if (r.error) setError(r.error.message)
     else setRates((r.data ?? []) as FxRate[])
@@ -188,6 +199,33 @@ export default function AdminFxRates() {
         السعر القديم عمره ما بيتعدّل ولا بيتمسح — بنضيف سعر جديد بتاريخ جديد، والصفقة
         بتاخد السعر الساري وقت بدايتها. كده الصفقات القديمة بتفضل بأسعارها.
       </p>
+
+      {/* الأسعار بتتحدّث لوحدها كل يوم. نسبة المصدر مطلوبة بشرط استخدام الـ API. */}
+      <div className="border-t border-[#1f1f1f] pt-4 space-y-1">
+        <p className="text-xs text-[#6a6a6a]">
+          الأسعار بتتحدّث أوتوماتيك كل يوم الساعة 7:40 صباحاً بتوقيت القاهرة. أي سعر
+          تكتبه بإيدك بيفضل مكانه — التحديث بيضيف سعر جديد بتاريخه، مابيمسحش حاجة.
+        </p>
+        {sync?.collected_at && (
+          <p className="text-xs text-[#6a6a6a]">
+            آخر تحديث:{' '}
+            {new Date(sync.collected_at).toLocaleString('ar-EG', {
+              day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit',
+            })}
+            {sync.rows_written != null && ` · ${sync.rows_written} سعر اتغيّر`}
+            {sync.last_result && !sync.last_result.startsWith('تمام') && (
+              <span className="text-[#ffb020]"> · {sync.last_result}</span>
+            )}
+          </p>
+        )}
+        <p className="text-xs text-[#4a4a4a]">
+          مصدر الأسعار:{' '}
+          <a href="https://www.exchangerate-api.com" target="_blank" rel="noreferrer"
+             className="text-[#6a6a6a] hover:text-[#a0a0a0] underline">
+            Exchange Rate API
+          </a>
+        </p>
+      </div>
     </div>
   )
 }
